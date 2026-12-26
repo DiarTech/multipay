@@ -31,14 +31,15 @@ class Sepehr extends Driver implements Reversible
     public const string ROLLBACK_URL = 'https://sepehr.shaparak.ir:8081/V1/PeymentApi/Rollback';
 
     /**
-     * The codes of a payment that does not exist, or that was given back.
+     * The code of a payment that was given back. Not that it is not found: the browser of the payer brings its reference.
      */
-    private const array PAYMENT_REFUSALS = [-1, -3];
+    private const array PAYMENT_REFUSALS = [-3];
 
     /**
-     * The codes of a payment that is not given back: it does not exist, or it is too late for it.
+     * The code of a payment that is not given back, since it does not exist. Not that it is not possible (-5): it may have
+     * been reversed before.
      */
-    private const array REVERSAL_REFUSALS = [-1, -5];
+    private const array REVERSAL_REFUSALS = [-1];
 
     /**
      * The code of an error of the gateway itself.

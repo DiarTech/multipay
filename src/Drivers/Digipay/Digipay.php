@@ -38,10 +38,11 @@ class Digipay extends Driver implements Settleable, Refundable
     private const array PURCHASE_REFUSALS = [1054, 1103, 9008, 9030, 9031];
 
     /**
-     * The results of a payment that is not known, that was not made, or that the gateway gave back since it was not
-     * verified within 3 minutes. A payment that was verified before gets its first answer again.
+     * The results of a payment that was not made, or that the gateway gave back since it was not verified within 3
+     * minutes. A payment that was verified before gets its first answer again. Not that the payment is not known (1121
+     * and 9000): its tracking code comes with the browser of the payer.
      */
-    private const array PAYMENT_REFUSALS = [1121, 9000, 9003, 9007, 9009];
+    private const array PAYMENT_REFUSALS = [9003, 9007, 9009];
 
     /**
      * The results of a refund that is not done. 6024 is not one of them: there is another refund with the same id.
@@ -398,7 +399,7 @@ class Digipay extends Driver implements Settleable, Refundable
      * refund is a refund request for the amount of the invoice too.
      *
      * A refund request needs its own id: the `refundKey` detail, or the `providerId` one without it, which must not be
-     * the one of the purchase. The gateway takes the same id with the same data only once, so asking again after an
+     * the one of the purchase. That is only checked with the `purchaseProviderId` detail of the purchase. The gateway takes the same id with the same data only once, so asking again after an
      * unclear answer does not give the money back twice. For the same reason every further refund of a payment needs
      * another id: with the one of the refund before, the gateway answers with that refund and gives nothing back.
      *
@@ -426,8 +427,10 @@ class Digipay extends Driver implements Settleable, Refundable
             ?? $this->invoice->getDetail('providerId')
             ?? throw new InvalidRefundException('"providerId" is required for this method.');
 
+        $purchaseId = $this->invoice->getDetail('purchaseProviderId');
+
         // the gateway would take a second refund with it for the first one, and give nothing back
-        if ($key === $this->invoice->getDetail('purchaseProviderId')) {
+        if (!is_scalar($key) || (is_scalar($purchaseId) && (string) $key === (string) $purchaseId)) {
             throw new InvalidRefundException('The refund needs a "refundKey" of its own, not the id of the purchase.');
         }
 

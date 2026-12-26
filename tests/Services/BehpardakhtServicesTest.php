@@ -344,7 +344,12 @@ class BehpardakhtServicesTest extends ServiceTestCase
     public static function failedRefunds(): array
     {
         return [
-            'over the paid amount' => ['19', self::REFUSED],
+            // the guide asks to look the refund up after every code, and an earlier request may be the reason of these
+            'over the paid amount' => ['19', self::UNCLEAR],
+            'no credit' => ['11', self::UNCLEAR],
+            'settled' => ['45', self::UNCLEAR],
+            'the settlement failed' => ['61', self::UNCLEAR],
+            'a wrong merchant' => ['21', self::PLAIN],
             'the key was used before' => ['41', self::UNCLEAR],
             'out of order' => ['34', self::UNCLEAR],
             'an unknown code' => ['777', self::PLAIN],

@@ -57,7 +57,9 @@ class Zibal extends Driver implements Inquirable, Refundable
     /**
      * The results of a verification that tell the payment is unpaid, failed or does not exist.
      */
-    private const array PAYMENT_REFUSALS = [202, 203];
+    private const array PAYMENT_REFUSALS = [self::NOT_PAID, 203];
+
+    private const int NOT_PAID = 202;
 
     /**
      * The states of a payment that may still be paid, or that the gateway does not know: waiting, internal error, and
@@ -66,9 +68,10 @@ class Zibal extends Driver implements Inquirable, Refundable
     private const array OPEN_STATUSES = [-1, -2, 1, 2];
 
     /**
-     * The results of a refund that was not accepted, in the table of the refund and in the general one.
+     * The results of a refund that was not accepted, in the table of the refund and in the general one. Not 5, that the
+     * payment was not successful: it may have been reversed before.
      */
-    private const array REFUND_REFUSALS = [2, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 20, 21, 29, 44];
+    private const array REFUND_REFUSALS = [2, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 20, 21, 29, 44];
 
     /**
      * The results that leave the refund open: "not found" (1) is also "registered", another refund is being done (3) or
@@ -215,8 +218,10 @@ class Zibal extends Driver implements Inquirable, Refundable
         }
 
         if ($result != self::SUCCESS) {
-            // gateway errors; "not paid" is only final when the payment itself is not open any more
-            $isOpen = in_array($body['status'] ?? null, self::OPEN_STATUSES);
+            // gateway errors; "not paid" is only final when the state of the payment tells that it is not open any more
+            $isOpen = isset($body['status'])
+                ? in_array($body['status'], self::OPEN_STATUSES)
+                : $result == self::NOT_PAID;
 
             throw $this->failure(
                 InvalidPaymentException::class,

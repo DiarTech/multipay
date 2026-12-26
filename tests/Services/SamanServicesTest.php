@@ -80,7 +80,7 @@ class SamanServicesTest extends ServiceTestCase
     public static function verificationCodes(): array
     {
         return [
-            'not found' => ['-14', self::REFUSED],
+            'not found' => ['-14', self::PLAIN],
             'reversed, or too late' => ['-6', self::PLAIN],
             'another server' => ['-18', self::PLAIN],
             'an error of the gateway' => ['-16', self::UNCLEAR],

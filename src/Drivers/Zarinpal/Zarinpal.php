@@ -41,9 +41,9 @@ class Zarinpal extends Driver implements Inquirable, Refundable, Reversible
     public const string ZARINGATE_PAYMENT_URL = '/pg/StartPay/:authority/ZarinGate';
 
     /**
-     * The codes of a reversal that was not accepted.
+     * The codes of a reversal that was not accepted. Not that it is too late (-63): it may have been reversed before.
      */
-    private const array REVERSAL_REFUSALS = [-9, -10, -11, -12, -13, -15, -16, -17, -19, -53, -54, -60, -62, -63];
+    private const array REVERSAL_REFUSALS = [-9, -10, -11, -12, -13, -15, -16, -17, -19, -53, -54, -60, -62];
 
     /**
      * The codes that leave a reversal open: an unexpected error, and "not successful, or reversed before".

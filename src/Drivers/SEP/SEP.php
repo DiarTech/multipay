@@ -34,16 +34,18 @@ class SEP extends Driver implements Reversible
     private const array PURCHASE_REFUSALS = [5, 8, 12, 21];
 
     /**
-     * The codes of a payment that does not exist, or that was given back.
+     * The code of a payment that was given back.
      *
-     * The code of a payment that is too old is not one of them: it may have been verified in time.
+     * The ones of a payment that is not found or is too old are not here: the browser of the payer brings the reference,
+     * and the payment may have been verified in time.
      */
-    private const array PAYMENT_REFUSALS = [-2, self::REVERSED];
+    private const array PAYMENT_REFUSALS = [self::REVERSED];
 
     /**
-     * The codes of a payment that is not given back: it does not exist, or it is too old.
+     * The code of a payment that is not given back, since it does not exist. Not that it is too old: it may have been
+     * reversed before.
      */
-    private const array REVERSAL_REFUSALS = [-2, -6];
+    private const array REVERSAL_REFUSALS = [-2];
 
     /**
      * The code of a second request for the same payment, which tells nothing about the first one.

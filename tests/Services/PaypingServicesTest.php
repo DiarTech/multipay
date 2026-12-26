@@ -131,7 +131,8 @@ class PaypingServicesTest extends ServiceTestCase
         return [
             // or it was reversed before
             'not reversible' => [134, self::PLAIN],
-            'too late' => [135, self::REFUSED],
+            'too late' => [135, self::PLAIN],
+            'not paid' => [121, self::REFUSED],
             'being reversed' => [156, self::UNCLEAR],
             'an unknown code' => [999, self::PLAIN],
         ];

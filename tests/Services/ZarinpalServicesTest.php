@@ -2,8 +2,13 @@
 
 namespace Shetabit\Multipay\Tests\Services;
 
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use Shetabit\Multipay\Drivers\Zarinpal\Zarinpal;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\Tests\Support\Wsdl;
 
 class ZarinpalServicesTest extends ServiceTestCase
 {
@@ -48,6 +53,61 @@ class ZarinpalServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $answer = ['data' => ['code' => 101, 'ref_id' => 201], 'errors' => []];
+
+        $receipt = $this->paymentWith('zarinpal', [$this->answer($answer)], [], self::CALLBACK)
+            ->amount(1000)
+            ->transactionId('authority-1')
+            ->verify();
+
+        $this->assertSame(101, $receipt->getDetail('code'));
+
+        $payment = $this->paymentWith('zarinpal', [$this->answer($answer)], [], self::CALLBACK)->amount(1000);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
+    #[DataProvider('steps')]
+    #[RequiresPhpExtension('soap')]
+    public function testAnEmptyAnswerOfZaringateIsUnclear(string $step, string $method): void
+    {
+        $payment = $this->paymentWith('zarinpal', [
+            new Response(200, [], Wsdl::answer($method, ['Nothing' => '1'])),
+        ], ['mode' => 'zaringate', 'http' => ['wsdl' => [
+            $this->zaringate() => Wsdl::wrapped('https://zaringate.test', [
+                'PaymentRequest' => [['MerchantID', 'Amount'], ['Nothing', 'Status', 'Authority']],
+                'PaymentVerification' => [['MerchantID', 'Authority'], ['Nothing', 'Status', 'RefID']],
+            ]),
+        ]]], self::CALLBACK)->amount(1000)->transactionId('authority-1');
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
+    }
+
+    public static function steps(): array
+    {
+        return ['purchase' => ['purchase', 'PaymentRequest'], 'verify' => ['verify', 'PaymentVerification']];
+    }
+
+    private function zaringate(): string
+    {
+        $config = require __DIR__.'/../../config/payment.php';
+
+        return $config['drivers']['zarinpal']['zaringateBaseUrl'].Zarinpal::ZARINGATE_WSDL_URL;
+    }
+
+    public function testAPurchaseThatIsStoppedForTooManyTriesIsUnclear(): void
+    {
+        $payment = $this->paymentWith('zarinpal', [
+            $this->answer(['data' => [], 'errors' => ['code' => -12, 'message' => 'x']]),
+        ]);
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->purchase(new Invoice()->amount(1000)));
+    }
+
     public function testAPurchaseThatIsNotAcceptedIsRefused(): void
     {
         $payment = $this->paymentWith('zarinpal', [
@@ -83,7 +143,7 @@ class ZarinpalServicesTest extends ServiceTestCase
     public static function reversalCodes(): array
     {
         return [
-            'too late' => [-63, self::REFUSED],
+            'too late' => [-63, self::PLAIN],
             'an unknown server' => [-62, self::REFUSED],
             'unsuccessful, or reversed before' => [-61, self::UNCLEAR],
             'an unexpected error' => [-52, self::UNCLEAR],

@@ -35,11 +35,11 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
     private const array PAYMENT_REFUSALS = ['FAILED', 'purchase.not_found', 'purchase.already_reversed'];
 
     /**
-     * What tells that a refund was not accepted.
+     * What tells that a refund was not accepted. `purchase.invalid_state` is not among them: the money may have been given
+     * back before.
      */
     private const array REFUND_REFUSALS = [
         'purchase.not_found',
-        'purchase.invalid_state',
         'refund.not_supported',
         'balances.not_enough',
         'daily_limitation.reached',

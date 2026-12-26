@@ -112,6 +112,7 @@ class DigipayServicesTest extends ServiceTestCase
             'not successful' => [9007, self::REFUSED],
             'too late' => [9009, self::REFUSED],
             'not known' => [9011, self::UNCLEAR],
+            'not found' => [9000, self::PLAIN],
             'an unknown result' => [77777, self::PLAIN],
         ];
     }
@@ -145,7 +146,19 @@ class DigipayServicesTest extends ServiceTestCase
             'none' => [[]],
             'the one of the purchase' => [['providerId' => 'order-1']],
             'the same key' => [['refundKey' => 'order-1']],
+            'no text' => [['refundKey' => ['order-1']]],
         ];
+    }
+
+    public function testTheIdOfThePurchaseIsKnownAsANumberToo(): void
+    {
+        $payment = $this->payment([])->referenceId('track-1')->detail([
+            'purchaseProviderId' => 1001,
+            'refundKey' => '1001',
+        ]);
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->refund(400));
+        $this->assertSame([], $this->sent);
     }
 
     public function testAPaymentOfAnotherPurchaseIsNotAccepted(): void

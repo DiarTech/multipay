@@ -31,12 +31,6 @@ class Saman extends Driver implements Reversible
     use HasIranCurrency;
     use SortsAnswers;
 
-    /**
-     * The code of a payment that does not exist.
-     *
-     * -6 is about a payment that was reversed and about one that is too old, which may have been verified in time.
-     */
-    private const array PAYMENT_REFUSALS = [-14];
 
     /**
      * The codes of a payment that is not given back.
@@ -316,6 +310,9 @@ class Saman extends Driver implements Reversible
     /**
      * Trigger an exception
      *
+     * No code is a refusal. -6 is about a payment that was reversed and about one that is too old, which may have been
+     * verified in time, and -14 is about a reference that is not found, which the browser of the payer brings.
+     *
      * @param $status
      *
      * @throws InvalidPaymentException
@@ -326,7 +323,7 @@ class Saman extends Driver implements Reversible
             InvalidPaymentException::class,
             $this->translateResult($status),
             $status,
-            self::PAYMENT_REFUSALS,
+            [],
             self::UNCLEAR_CODES
         );
     }

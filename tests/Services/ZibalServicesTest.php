@@ -7,6 +7,7 @@ use GuzzleHttp\Psr7\Request as HttpRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\RefundRefusedException;
 use Shetabit\Multipay\Exceptions\UnclearRefundException;
@@ -74,7 +75,7 @@ class ZibalServicesTest extends ServiceTestCase
     {
         return [
             'not paid' => [['result' => 202, 'status' => 3], self::REFUSED],
-            'not paid without a status' => [['result' => 202], self::REFUSED],
+            'not paid without a status' => [['result' => 202], self::UNCLEAR],
             'not paid yet' => [['result' => 202, 'status' => -1], self::UNCLEAR],
             'not paid with a paid status' => [['result' => 202, 'status' => 2], self::UNCLEAR],
             'an unknown track id' => [['result' => 203], self::REFUSED],
@@ -178,15 +179,20 @@ class ZibalServicesTest extends ServiceTestCase
     {
         $payment = $this->paymentWith('zibal', [$this->answer($answer)], self::REFUND)->transactionId(15);
 
-        $this->expectException($exception);
-
-        $payment->refund();
+        try {
+            $payment->refund();
+            $this->fail('The refund did not fail.');
+        } catch (InvalidRefundException $thrown) {
+            $this->assertSame($exception, $thrown::class);
+        }
     }
 
     public static function refundResults(): array
     {
         return [
             'not enough money' => [['result' => 6], RefundRefusedException::class],
+            // or it was reversed before
+            'not successful' => [['result' => 5], InvalidRefundException::class],
             'not found, or registered without a refund' => [['result' => 1], UnclearRefundException::class],
             'another refund is being done' => [['result' => 3], UnclearRefundException::class],
         ];

@@ -75,12 +75,17 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
     ];
 
     /**
-     * The codes of a refund or a reversal that was not accepted: 11 and 19 are the credit of the merchant and the sum
-     * of the refunds here.
+     * The codes of a reversal that was not accepted. One that was made before has its own code.
      */
-    private const array REFUND_REFUSALS = [
-        '11', '19', '21', '23', '24', '25', '32', '33', '35', '42', '44', '45', '46', '47', '54', '55', '61', '421',
+    private const array REVERSAL_REFUSALS = [
+        '21', '23', '24', '25', '32', '33', '35', '42', '44', '45', '46', '47', '54', '55', '61', '421',
     ];
+
+    /**
+     * The codes that an earlier request for the same refund may be the reason of: the credit of the merchant, the sum of
+     * the refunds, a settled payment and a failed settlement.
+     */
+    private const array REFUND_UNCLEAR = ['11', '19', '45', '61'];
 
     public const string PURCHASE_URL = '/pgwchannel/services/pgw?wsdl';
     public const string PAYMENT_URL = '/pgwchannel/startpay.mellat';
@@ -304,7 +309,7 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
                 InvalidRefundException::class,
                 $this->translateStatus($code),
                 $code,
-                self::REFUND_REFUSALS,
+                self::REVERSAL_REFUSALS,
                 self::UNCLEAR_CODES
             );
         }
@@ -326,6 +331,9 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
      * The invoice needs the reference id of the receipt, its `SaleOrderId` as a detail, and a `refundKey` detail of
      * your own for every refund. The gateway takes the key only once, so asking again after an unclear answer with the
      * same key never gives the money back twice.
+     *
+     * No code of the gateway is a refusal here: the guide (section 2.3.6) asks to look the refund up after every one but
+     * the success.
      *
      * @throws InvalidRefundException
      * @throws \SoapFault
@@ -356,8 +364,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
                 InvalidRefundException::class,
                 $this->translateStatus($code),
                 $code,
-                self::REFUND_REFUSALS,
-                [...self::UNCLEAR_CODES, ...self::DUPLICATE_CODES]
+                [],
+                [...self::UNCLEAR_CODES, ...self::DUPLICATE_CODES, ...self::REFUND_UNCLEAR]
             );
         }
 

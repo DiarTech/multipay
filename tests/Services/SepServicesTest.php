@@ -79,7 +79,7 @@ class SepServicesTest extends ServiceTestCase
     public static function verificationCodes(): array
     {
         return [
-            'not found' => [['ResultCode' => -2], self::REFUSED],
+            'not found' => [['ResultCode' => -2], self::PLAIN],
             'reversed' => [['ResultCode' => 5], self::REFUSED],
             'a repeated request' => [['ResultCode' => 2], self::UNCLEAR],
             'older than half an hour' => [['ResultCode' => -6], self::PLAIN],
@@ -118,7 +118,7 @@ class SepServicesTest extends ServiceTestCase
     {
         return [
             'not found' => [-2, self::REFUSED],
-            'too late' => [-6, self::REFUSED],
+            'too late' => [-6, self::PLAIN],
             'a repeated request' => [2, self::UNCLEAR],
             'another server' => [-106, self::PLAIN],
         ];

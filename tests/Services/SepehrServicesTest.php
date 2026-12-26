@@ -111,7 +111,7 @@ class SepehrServicesTest extends ServiceTestCase
     public static function verificationCodes(): array
     {
         return [
-            'not found' => ['-1', self::REFUSED],
+            'not found' => ['-1', self::PLAIN],
             'reversed' => ['-3', self::REFUSED],
             'a general error' => ['-4', self::UNCLEAR],
             'another server' => ['-2', self::PLAIN],
@@ -154,7 +154,7 @@ class SepehrServicesTest extends ServiceTestCase
     {
         return [
             'not found' => ['-1', self::REFUSED],
-            'not possible' => ['-5', self::REFUSED],
+            'not possible' => ['-5', self::PLAIN],
             'a general error' => ['-4', self::UNCLEAR],
             'another server' => ['-6', self::PLAIN],
         ];

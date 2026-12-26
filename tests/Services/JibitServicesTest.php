@@ -90,6 +90,24 @@ class JibitServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testTheIdOfThePaymentStaysOnePartOfTheUrl(): void
+    {
+        $payment = $this->payment([$this->answer(['status' => 'FAILED'])])->transactionId('1/../2?x=1');
+
+        $this->assertFails(self::REFUSED, static fn () => $payment->verify());
+        $this->assertStringEndsWith('/purchases/1%2F..%2F2%3Fx%3D1/verify', $this->sentUrl(1));
+    }
+
+    public function testATokenWithoutItsRefreshTokenIsNotTaken(): void
+    {
+        $payment = $this->paymentWith('jibit', [$this->answer(['accessToken' => 'access'])], [
+            'tokenStoragePath' => sys_get_temp_dir().'/multipay-jibit-'.bin2hex(random_bytes(6)),
+        ])->transactionId('155');
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+        $this->assertCount(1, $this->sent);
+    }
+
     public function testVerifyNeedsTheTransactionIdOfThePayment(): void
     {
         $payment = $this->payment([])->transactionId('');
@@ -167,6 +185,8 @@ class JibitServicesTest extends ServiceTestCase
         return [
             'not enough money' => ['balances.not_enough', self::REFUSED],
             'it exists' => ['transfer.already_exists', self::UNCLEAR],
+            // or it was given back before
+            'a wrong state' => ['purchase.invalid_state', self::PLAIN],
             'another error' => ['ip.not_trusted', self::PLAIN],
         ];
     }

@@ -67,7 +67,7 @@ class IrankishServicesTest extends ServiceTestCase
     public static function verificationCodes(): array
     {
         return [
-            'not found' => [['responseCode' => '25'], self::REFUSED],
+            'not found' => [['responseCode' => '25'], self::PLAIN],
             'reversed' => [['responseCode' => '02'], self::REFUSED],
             'not paid by the bank' => [['responseCode' => '00', 'result' => ['responseCode' => '51']], self::REFUSED],
             'a busy bank' => [['responseCode' => '91'], self::UNCLEAR],

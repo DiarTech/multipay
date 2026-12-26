@@ -42,7 +42,9 @@ class Irankish extends Driver implements Inquirable, Reversible
     /**
      * The codes that tell the bank did not pay, or paid the money back: pages 35 to 41 of the guide.
      */
-    private const array NOT_PAID_CODES = [2, 5, 14, 17, 25, 31, 42, 51, 54, 55, 56, 61, 62, 65, 75, 78, 79, 80, 98];
+    private const array NOT_PAID_CODES = [2, 5, 14, 17, self::NOT_FOUND, 31, 42, 51, 54, 55, 56, 61, 62, 65, 75, 78, 79, 80, 98];
+
+    private const int NOT_FOUND = 25;
 
     /**
      * The codes that tell the request itself is not accepted.
@@ -419,7 +421,8 @@ class Irankish extends Driver implements Inquirable, Reversible
             InvalidPaymentException::class,
             $message,
             $code,
-            self::NOT_PAID_CODES,
+            // the browser of the payer brings the reference of a payment that is not found
+            array_values(array_diff(self::NOT_PAID_CODES, [self::NOT_FOUND])),
             self::UNCLEAR_CODES
         );
     }
