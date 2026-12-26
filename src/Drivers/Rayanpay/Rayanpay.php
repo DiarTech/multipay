@@ -3,6 +3,7 @@
 namespace Shetabit\Multipay\Drivers\Rayanpay;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
@@ -15,10 +16,21 @@ use DOMXPath;
 use DOMNodeList;
 use DOMElement;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
 class Rayanpay extends Driver
 {
     use HasIranCurrency;
+    use SortsAnswers;
+
+    /**
+     * The statuses that tell that the purchase or the payment failed, or is not there. The document of this version of
+     * the api is not public any more: they are read from the messages of the driver.
+     */
+    private const array REFUSALS = [
+        'payment_start' => [601],
+        'payment_parse' => [601, 602],
+    ];
 
     /**
      * Rayanpay Client.
@@ -38,12 +50,7 @@ class Rayanpay extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object)$settings;
-        $this->client = new Client(
-            [
-                'base_uri' => $this->settings->apiPurchaseUrl,
-                'verify' => false
-            ]
-        );
+        $this->client = $this->newHttpClient(['base_uri' => $this->settings->apiPurchaseUrl]);
     }
 
     /**
@@ -51,7 +58,7 @@ class Rayanpay extends Driver
      *
      * @throws PurchaseFailedException|InvalidPaymentException
      */
-    private function auth(string $exception): bool|string
+    private function auth(string $exception): string
     {
         $data = [
             'clientId' => $this->settings->client_id,
@@ -296,22 +303,55 @@ class Rayanpay extends Driver
         string $method,
         string $exception,
         bool $forAuth = true
-    ): bool|string {
-        $header[] = 'Content-Type: application/json';
-        if ($forAuth) {
-            $header[] = 'Authorization: Bearer ' . $this->auth($exception);
+    ): string {
+        $headers = $forAuth ? ['Authorization' => 'Bearer ' . $this->auth($exception)] : [];
+
+        $http_code = 0;
+        // the gateway has statuses above 599, which the http client takes as no answer at all: only its log tells them.
+        // curl needs a real file, which is gone as soon as it is closed
+        $log = fopen('php://temp', 'w+b');
+
+        try {
+            $response = $this->client->request('POST', $url, [
+                'headers' => $headers,
+                'json' => $data,
+                'http_errors' => false,
+                'debug' => $log,
+            ]);
+            $http_code = $response->getStatusCode();
+        } catch (GuzzleException $guzzleException) {
+            $http_code = self::loggedStatus($log);
+
+            if ($http_code < 600) {
+                throw new $exception('خطا در اتصال به درگاه رخ داده است.', 0, $guzzleException);
+            }
+        } finally {
+            // it holds the token of the merchant
+            fclose($log);
         }
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'POST');
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $header);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        $result = curl_exec($ch);
-        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
         if ($http_code != 200) {
-            throw new $exception($this->translateStatus($http_code, $method), (int) $http_code);
+            throw $this->failure(
+                $exception,
+                $this->translateStatus($http_code, $method),
+                $http_code,
+                self::REFUSALS[$method] ?? []
+            );
         }
-        return $result;
+        return (string) $response->getBody();
+    }
+
+    /**
+     * The status of the last answer in the log of the http client, or 0 without one.
+     *
+     * @param resource $log
+     */
+    private static function loggedStatus($log): int
+    {
+        rewind($log);
+
+        return preg_match_all('~^< HTTP/[\d.]+ (\d{3})\b~m', (string) stream_get_contents($log), $matches) > 0
+            ? (int) end($matches[1])
+            : 0;
     }
 }
