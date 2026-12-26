@@ -2,14 +2,18 @@
 
 namespace Shetabit\Multipay\Abstracts;
 
+use GuzzleHttp\Client;
 use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Contracts\DriverInterface;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Http\ClientFactory;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Request;
+use SoapClient;
+use SoapFault;
 
 abstract class Driver implements DriverInterface
 {
@@ -108,6 +112,41 @@ abstract class Driver implements DriverInterface
     }
 
     /**
+     * The http client to talk to the gateway with, set up with the `http` setting of the application.
+     *
+     * @param array<string, mixed> $options the request options of Guzzle the gateway needs
+     */
+    protected function newHttpClient(array $options = []) : Client
+    {
+        return ClientFactory::http($options, $this->httpSettings());
+    }
+
+    /**
+     * The soap client to talk to the gateway with, set up with the `http` setting of the application.
+     *
+     * @param array<string, mixed> $options the options of SoapClient
+     * @param string|null          $ciphers the TLS ciphers the gateway needs, when the default ones do not fit
+     *
+     * @throws SoapFault
+     */
+    protected function newSoapClient(string $wsdl, array $options = [], string|null $ciphers = null) : SoapClient
+    {
+        return ClientFactory::soap($wsdl, $options, $this->httpSettings(), $ciphers);
+    }
+
+    /**
+     * The `http` setting of the application.
+     *
+     * @return array<string, mixed>
+     */
+    private function httpSettings() : array
+    {
+        $http = $this->settings->http ?? [];
+
+        return is_array($http) ? $http : [];
+    }
+
+    /**
      * Retrieve the reference id the gateway gave the payment when it was verified.
      *
      * @param class-string<InvalidPaymentException> $exception thrown when the invoice has no reference id
@@ -120,6 +159,24 @@ abstract class Driver implements DriverInterface
 
         if ($id === null || $id === '') {
             throw new $exception('The reference id of the payment is missing.');
+        }
+
+        return $id;
+    }
+
+    /**
+     * Retrieve the transaction id the gateway gave the payment when it was purchased.
+     *
+     * @param class-string<InvalidPaymentException> $exception thrown when the invoice has no transaction id
+     *
+     * @throws InvalidPaymentException
+     */
+    protected function requireTransactionId(string $exception = InvalidPaymentException::class) : string
+    {
+        $id = (string) $this->invoice->getTransactionId();
+
+        if ($id === '') {
+            throw new $exception('The transaction id of the payment is missing.');
         }
 
         return $id;
