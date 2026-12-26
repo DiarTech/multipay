@@ -196,13 +196,11 @@ class Panapal extends Driver
         ));
         $status = $this->statusOf($body);
 
-        if ($status === 101) {
-            $exception = new PreviouslyVerifiedException($this->translateStatusCode($status), 101);
-
-            throw empty($body['RefID']) ? $exception : $exception->withReceipt($this->receiptOf($body, $data, $InvoiceID));
+        if ($status === 101 && empty($body['RefID'])) {
+            throw new PreviouslyVerifiedException($this->translateStatusCode($status), 101);
         }
 
-        if ($status !== 100) {
+        if ($status !== 100 && $status !== 101) {
             throw $this->failure(
                 InvalidPaymentException::class,
                 $this->translateStatusCode($status),
@@ -218,7 +216,12 @@ class Panapal extends Driver
 
         $receipt = $this->receiptOf($body, $data, $InvoiceID);
 
-        $this->requireInvoiceAmount($receipt);
+        // the gateway takes whole tomans
+        $this->requireInvoiceAmount($receipt, sent: $amount * 10);
+
+        if ($status === 101) {
+            throw new PreviouslyVerifiedException($this->translateStatusCode($status), 101)->withReceipt($receipt);
+        }
 
         return $receipt;
     }

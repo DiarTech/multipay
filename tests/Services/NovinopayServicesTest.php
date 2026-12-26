@@ -4,7 +4,9 @@ namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Receipt;
 
 class NovinopayServicesTest extends ServiceTestCase
 {
@@ -57,6 +59,30 @@ class NovinopayServicesTest extends ServiceTestCase
             AmountMismatchException::class,
             $this->assertFails(self::PLAIN, static fn () => $payment->verify())
         );
+    }
+
+    #[DataProvider('amounts')]
+    public function testTheAmountIsComparedHoweverItIsRounded(string $status, int|float $amount, string $class): void
+    {
+        $payment = $this->paymentWith('novinopay', [
+            $this->answer(['status' => $status, 'data' => self::DATA]),
+        ])->amount($amount)->transactionId('authority-1');
+
+        try {
+            $this->assertInstanceOf($class, $payment->verify());
+        } catch (InvalidPaymentException $exception) {
+            $this->assertSame($class, $exception::class);
+        }
+    }
+
+    public static function amounts(): array
+    {
+        return [
+            'a part of a rial' => ['100', 1000.05, Receipt::class],
+            'a rial more' => ['100', 1000.1, AmountMismatchException::class],
+            'repeated' => ['101', 1000, PreviouslyVerifiedException::class],
+            'repeated, of another amount' => ['101', 2000, AmountMismatchException::class],
+        ];
     }
 
     public function testAPaymentThatWasVerifiedBeforeHasItsReceipt(): void

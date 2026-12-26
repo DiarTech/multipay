@@ -47,6 +47,28 @@ class GooyapayServicesTest extends ServiceTestCase
         }
     }
 
+    public function testAPartOfATomanIsRoundedUpOnBothSides(): void
+    {
+        foreach (self::DRIVERS as $driver) {
+            $payment = $this->payment($driver, ['Amount' => 101] + self::VERIFIED)->amount(100.5);
+
+            $this->assertSame('333', $payment->verify()->getReferenceId());
+            $this->assertSame(101, $this->sentJson()['Amount']);
+        }
+    }
+
+    public function testARepeatedPaymentOfAnotherAmountIsNoPaymentOfTheInvoice(): void
+    {
+        foreach (self::DRIVERS as $driver) {
+            $payment = $this->payment($driver, ['Status' => 101, 'Amount' => 1] + self::VERIFIED);
+
+            $this->assertInstanceOf(
+                AmountMismatchException::class,
+                $this->assertFails(self::PLAIN, static fn () => $payment->verify())
+            );
+        }
+    }
+
     public function testAPaymentThatWasVerifiedBeforeHasItsReceipt(): void
     {
         foreach (self::DRIVERS as $driver) {

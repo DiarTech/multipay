@@ -151,13 +151,11 @@ class Novinopay extends Driver
 
         $status = $this->status($body);
 
-        if ($status === '101') {
-            $exception = new PreviouslyVerifiedException($this->errorMessage($body), 101);
-
-            throw isset($body['data']['ref_id']) ? $exception->withReceipt($this->receiptOf($body['data'])) : $exception;
+        if ($status === '101' && !isset($body['data']['ref_id'])) {
+            throw new PreviouslyVerifiedException($this->errorMessage($body), 101);
         }
 
-        if ($status !== '100') {
+        if ($status !== '100' && $status !== '101') {
             throw $this->failure(
                 InvalidPaymentException::class,
                 $this->errorMessage($body),
@@ -173,6 +171,10 @@ class Novinopay extends Driver
 
         $receipt = $this->receiptOf($body['data']);
         $this->requireInvoiceAmount($receipt);
+
+        if ($status === '101') {
+            throw new PreviouslyVerifiedException($this->errorMessage($body), 101)->withReceipt($receipt);
+        }
 
         return $receipt;
     }
