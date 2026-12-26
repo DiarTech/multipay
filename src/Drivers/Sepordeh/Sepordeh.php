@@ -4,22 +4,41 @@ namespace Shetabit\Multipay\Drivers\Sepordeh;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Sepordeh extends Driver
+/**
+ * Sepordeh, with the services of its web service page (no version or date), read on 2026-12-26.
+ *
+ * The page has them at `https://api.sepordeh.com`: set it as `normalBaseUrl` when the default does not answer.
+ *
+ * @see https://sepordeh.com/webservice/
+ */
+class Sepordeh extends Driver implements Inquirable
 {
+    use AsksGateway;
     use HasIranCurrency;
 
     public const string PURCHASE_URL = '/merchant/invoices/add';
     public const string PAYMENT_URL = '/merchant/invoices/pay/id:';
     public const string DIRECT_PAYMENT_URL = '/merchant/invoices/pay/automatic:true/id:';
     public const string VERIFICATION_URL = '/merchant/invoices/verify';
+    public const string INQUIRY_URL = '/merchant/invoices/get';
+
+    /**
+     * The statuses of a gateway that is out of order.
+     */
+    private const array SERVER_ERRORS = [500, 503];
 
     /**
      * Sepordeh Client.
@@ -36,7 +55,7 @@ class Sepordeh extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object)$settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -45,7 +64,6 @@ class Sepordeh extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function purchase(): string|int|null
     {
@@ -62,27 +80,12 @@ class Sepordeh extends Driver
             'description' => $description,
         ];
 
-        $response = $this
-            ->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::PURCHASE_URL),
-                [
-                    'form_params' => $data,
-                    'http_errors' => false,
-                    'verify' => false,
-                ]
-            );
+        $body = $this->send(self::PURCHASE_URL, $data, PurchaseFailedException::class);
+        $statusCode = $this->statusOf($body);
 
-        $responseBody = mb_strtolower($response->getBody()->getContents());
-        $body = @json_decode($responseBody, true);
-        $statusCode = (int)$body['status'];
-
-        if ($statusCode !== 200) {
+        if ($statusCode !== 200 || empty($body['information']['invoice_id'])) {
             // some error has happened
-            $message = $body['message'] ?? $this->convertStatusCodeToMessage($statusCode);
-
-            throw new PurchaseFailedException($message);
+            throw $this->failed(PurchaseFailedException::class, $body);
         }
 
         $this->invoice->transactionId($body['information']['invoice_id']);
@@ -135,9 +138,7 @@ class Sepordeh extends Driver
     /**
      * Verify payment
      *
-     *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify(): ReceiptInterface
     {
@@ -147,45 +148,109 @@ class Sepordeh extends Driver
             'authority' => $authority,
         ];
 
-        $response = $this->client->request(
-            'POST',
-            $this->buildUrl(self::VERIFICATION_URL),
-            [
-                'form_params' => $data,
-                'http_errors' => false,
-                'verify' => false,
-            ]
-        );
+        $body = $this->send(self::VERIFICATION_URL, $data, InvalidPaymentException::class);
 
-        $responseBody = mb_strtolower($response->getBody()->getContents());
-        $body = @json_decode($responseBody, true);
-        $statusCode = (int)$body['status'];
-
-        if ($statusCode !== 200) {
-            $message = $body['message'] ?? $this->convertStatusCodeToMessage($statusCode);
-
-            $this->notVerified($message, $statusCode);
+        if ($this->statusOf($body) !== 200) {
+            throw $this->failed(InvalidPaymentException::class, $body);
         }
 
-        $refId = $body['information']['invoice_id'];
-        $detail = [
-            'card' => $body['information']['card'],
-            'orderId' => $this->getRequest()->input('orderId')
-        ];
+        $information = $this->informationOf($body);
+        $card = $information['card'] ?? null;
 
-        return $this->createReceipt($refId, $detail);
+        return $this->createReceipt($information['invoice_id'] ?? $authority ?? '', [
+            'card' => $card,
+            'orderId' => $this->getRequest()->input('orderId')
+        ])->withFacts(PaymentFacts::read(cardNumber: $card));
     }
 
     /**
-     * Trigger an exception
+     * Ask the gateway about the invoice.
      *
-     * @param $message
+     * The page of the gateway only tells one state, `1` for a paid invoice, and not whether it was verified: every
+     * other one is unknown.
      *
      * @throws InvalidPaymentException
      */
-    private function notVerified(string|null $message, int $status): never
+    public function inquiry(): Inquiry
     {
-        throw new InvalidPaymentException($message, $status);
+        $id = $this->requireTransactionId();
+        // the table of the page calls the field `id`, and its samples `invoice_id`
+        $body = $this->send(self::INQUIRY_URL, [
+            'merchant' => $this->settings->merchantId,
+            'id' => $id,
+            'invoice_id' => $id,
+        ], InvalidPaymentException::class);
+        $information = $this->informationOf($body);
+
+        if ($this->statusOf($body) !== 200 || $information === []) {
+            throw $this->failed(InvalidPaymentException::class, $body);
+        }
+
+        $amount = $information['amount'] ?? null;
+        $status = (string) ($information['status_id'] ?? '') === '1' ? PaymentStatus::PAID : PaymentStatus::UNKNOWN;
+
+        return (new Inquiry('sepordeh', $status))
+            ->detail($information)
+            ->withFacts(PaymentFacts::read(
+                // the gateway counts in toman
+                amount: is_numeric($amount) ? $amount * 10 : null,
+                referenceNumber: $information['ref'] ?? null,
+                cardNumber: $information['card'] ?? null,
+            ));
+    }
+
+    /**
+     * Send the given fields to the gateway, and retrieve the ones of its answer, in lower case.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $path, array $data, string $exception): array
+    {
+        $response = $this->ask('POST', $this->buildUrl($path), ['form_params' => $data], $exception);
+        $body = json_decode(mb_strtolower((string) $response->getBody()), true);
+
+        return is_array($body) ? $body : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    private function statusOf(array $body): int
+    {
+        return is_numeric($body['status'] ?? null) ? (int) $body['status'] : 0;
+    }
+
+    /**
+     * @param array<array-key, mixed> $body
+     *
+     * @return array<array-key, mixed>
+     */
+    private function informationOf(array $body): array
+    {
+        return is_array($body['information'] ?? null) ? $body['information'] : [];
+    }
+
+    /**
+     * The exception for an answer that is no success. The page of the gateway has no list of errors, so none of them is
+     * taken as a refusal.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     * @param array<array-key, mixed>                                       $body
+     */
+    private function failed(string $exception, array $body): PurchaseFailedException|InvalidPaymentException
+    {
+        $status = $this->statusOf($body);
+        $message = $body['message'] ?? null;
+
+        return $this->failure(
+            $exception,
+            is_string($message) && $message !== '' ? $message : $this->convertStatusCodeToMessage($status),
+            $status,
+            [],
+            self::SERVER_ERRORS
+        );
     }
 
     /**
