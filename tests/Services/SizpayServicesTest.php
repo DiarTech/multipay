@@ -84,6 +84,15 @@ class SizpayServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAnEmptyAnswerIsUnclear(): void
+    {
+        foreach (['GetToken2' => 'purchase', 'Confirm2' => 'verify'] as $method => $step) {
+            $payment = $this->payment([], $method);
+
+            $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
+        }
+    }
+
     public function testVerifyKnowsAPaymentThatWasVerifiedBefore(): void
     {
         $payment = $this->payment(['ResCod' => '1024', 'Message' => 'confirmed before']);

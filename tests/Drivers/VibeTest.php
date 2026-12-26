@@ -67,6 +67,17 @@ class VibeTest extends DriverTestCase
         ], $this->requestJson());
     }
 
+    public function testNoRequestHasATimeLimitOfItsOwn(): void
+    {
+        $driver = $this->driver();
+        $this->fakeHttp($driver, [$this->jsonResponse(['payment_url' => 'https://pay.vibe.ir/checkout'])]);
+        $driver->detail(['order_id' => self::ORDER, 'data' => $this->cart()])->purchase();
+
+        // it would win over the one of the settings
+        $this->assertArrayNotHasKey('timeout', $this->httpHistory[0]['options']);
+        $this->assertArrayNotHasKey('connect_timeout', $this->httpHistory[0]['options']);
+    }
+
     public function testPurchaseSendsTheOptionalDetails(): void
     {
         $driver = $this->driver();

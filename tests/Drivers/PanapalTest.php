@@ -2,8 +2,11 @@
 
 namespace Shetabit\Multipay\Tests\Drivers;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Drivers\Panapal\Panapal;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Constants\IranCurrency;
@@ -125,6 +128,33 @@ class PanapalTest extends DriverTestCase
         $this->assertSame('6037****1234', $receipt->getDetail('CardNumber'));
         $this->assertSame('127.0.0.1', $receipt->getDetail('PaymenterIP'));
         $this->assertRequestedUrl($this->settings()['normalBaseUrl'].Panapal::VERIFICATION_URL);
+    }
+
+    #[DataProvider('repeatedPayments')]
+    public function testTheAmountOfARepeatedPaymentIsCompared(int $amount, string $exception): void
+    {
+        $this->fakeRequest(['PaymentStatus' => 'OK', 'Authority' => 'authority-1', 'InvoiceID' => 'order-1']);
+
+        $driver = $this->driver(['currency' => IranCurrency::TOMAN], (new Invoice)->transactionId('authority-1'));
+        $this->fakeHttp($driver, [
+            $this->jsonResponse(['Status' => 101, 'RefID' => 'reference-1', 'Amount' => $amount]),
+        ]);
+
+        try {
+            $driver->amount(1000)->verify();
+            $this->fail('A payment is verified once.');
+        } catch (InvalidPaymentException $thrown) {
+            $this->assertSame($exception, $thrown::class);
+            $this->assertSame('reference-1', $thrown->getReceipt()?->getReferenceId());
+        }
+    }
+
+    public static function repeatedPayments(): array
+    {
+        return [
+            'the same' => [1000, PreviouslyVerifiedException::class],
+            'another one' => [900, AmountMismatchException::class],
+        ];
     }
 
     public function testVerifyFailsWhenTheUserCanceledThePayment(): void

@@ -2,6 +2,7 @@
 
 namespace Shetabit\Multipay\Tests\Drivers;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Drivers\Omidpay\Omidpay;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
@@ -61,6 +62,28 @@ class OmidpayTest extends DriverTestCase
         $this->expectExceptionMessage('کد کاربری یا رمز صحیح نمی باشد.');
 
         $driver->amount(1000)->purchase();
+    }
+
+    #[DataProvider('oddAnswers')]
+    public function testAnAnswerWithoutAResultFailsWithoutAnError(string $step, array $answer, int $status): void
+    {
+        $this->fakeRequest(['RefNum' => 'reference-1']);
+        $driver = $this->driver([], (new Invoice)->transactionId('token-1'));
+        $this->fakeHttp($driver, [$this->jsonResponse($answer, $status)]);
+
+        $this->expectException($step === 'verify' ? InvalidPaymentException::class : PurchaseFailedException::class);
+
+        $driver->amount(1000)->{$step}();
+    }
+
+    public static function oddAnswers(): array
+    {
+        return [
+            'an empty purchase' => ['purchase', [], 200],
+            'an empty verification' => ['verify', [], 200],
+            'a purchase the server failed at' => ['purchase', ['Result' => 'erServer'], 500],
+            'a verification the server failed at' => ['verify', ['Result' => 'erServer'], 500],
+        ];
     }
 
     public function testPayPostsTheTokenToTheGateway(): void
