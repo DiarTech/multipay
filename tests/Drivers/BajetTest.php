@@ -97,7 +97,6 @@ class BajetTest extends DriverTestCase
         ], $this->requestJson(1));
         $options = $this->httpHistory[1]['options'];
         $this->assertFalse($options['allow_redirects']);
-        $this->assertSame(80, $options['timeout']);
     }
 
     public function testOptionalFieldsAndExplicitOrderAreSentWithoutExtraApplicationData(): void

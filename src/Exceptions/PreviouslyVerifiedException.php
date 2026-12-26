@@ -25,7 +25,8 @@ class PreviouslyVerifiedException extends InvalidPaymentException
     /**
      * Retrieve the receipt of the payment, or null when the gateway told nothing about it.
      *
-     * Before you use it, look whether its payment has been used already.
+     * Before you use it, look whether its payment has been used already, and compare its amount with the one of the
+     * order when the gateway told it.
      */
     public function getReceipt(): ReceiptInterface|null
     {

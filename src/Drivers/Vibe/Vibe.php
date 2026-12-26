@@ -297,8 +297,6 @@ class Vibe extends Driver
                 RequestOptions::HEADERS => $headers,
                 RequestOptions::HTTP_ERRORS => false,
                 RequestOptions::ALLOW_REDIRECTS => false,
-                RequestOptions::CONNECT_TIMEOUT => 10,
-                RequestOptions::TIMEOUT => 30,
             ]);
         } catch (GuzzleException) {
             // Never expose credentials, keys or request bodies in exception messages.

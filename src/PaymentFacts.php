@@ -65,6 +65,11 @@ final readonly class PaymentFacts
 
     private static function rials(mixed $value): int|null
     {
+        // some gateways group the digits, like 1,000,000
+        if (is_string($value) && preg_match('/^\d{1,3}(,\d{3})+$/', trim($value)) === 1) {
+            $value = str_replace(',', '', $value);
+        }
+
         return is_numeric($value) && (float) $value >= 0 ? (int) round((float) $value) : null;
     }
 

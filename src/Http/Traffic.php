@@ -13,20 +13,24 @@ use Psr\Http\Message\ResponseInterface;
 /**
  * What went between a driver and its gateway during one step of a payment.
  *
- * It only remembers whether a request was sent and the last answer, to tell a refusal from no clear answer.
+ * It only remembers whether a request was sent, whether one got no answer, and the last answer, to tell a refusal from
+ * no clear answer.
  */
 final class Traffic
 {
     private bool $sent = false;
 
+    private bool $lost = false;
+
     private ResponseInterface|null $answer = null;
 
     /**
-     * Forget the requests of the step before.
+     * Forget the requests of the step.
      */
     public function reset(): void
     {
         $this->sent = false;
+        $this->lost = false;
         $this->answer = null;
     }
 
@@ -38,15 +42,19 @@ final class Traffic
         $handler ??= HandlerStack::create();
 
         return function (RequestInterface $request, array $options) use ($handler): PromiseInterface {
+            // it throws for a setting it does not take, like the path of a certificate bundle, and sends nothing then
+            $promise = $handler($request, $options);
+
             $this->sent = true;
             $this->answer = null;
 
-            return $handler($request, $options)->then(
+            return $promise->then(
                 function (ResponseInterface $response): ResponseInterface {
                     return $this->answer = $response;
                 },
                 function (mixed $reason): PromiseInterface {
                     $this->answer = $reason instanceof BadResponseException ? $reason->getResponse() : null;
+                    $this->lost = $this->lost || $this->answer === null;
 
                     return Create::rejectionFor($reason);
                 }
@@ -63,19 +71,12 @@ final class Traffic
     }
 
     /**
-     * Whether the gateway answered the last request with something that has a meaning, a refusal included.
+     * Whether the gateway answered every request of the step, and the last one with something that has a meaning.
      *
-     * An error of the server, a page for people and an empty or broken body have none.
+     * A request without an answer may have done its work, whatever the gateway answers to the next one.
      */
     public function isAnswered(): bool
     {
-        if ($this->answer === null
-            || $this->answer->getStatusCode() >= 500
-            || in_array($this->answer->getStatusCode(), [408, 429], true)
-        ) {
-            return false;
-        }
-
-        return Answer::hasMeaning((string) $this->answer->getBody());
+        return !$this->lost && $this->answer !== null && Answer::isClear($this->answer);
     }
 }

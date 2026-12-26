@@ -149,6 +149,34 @@ class DaracardTest extends DriverTestCase
         $this->assertSame(['Token' => 'token-1'], json_decode($request['body'], true));
     }
 
+    #[DataProvider('transactionIds')]
+    public function testVerifyRefusesTheTokenOfAnotherPurchase(string $transactionId, string $token, bool $isOwn): void
+    {
+        $this->fakeRequest(['Token' => $token]);
+        $this->server->queue([$this->stubResponse(['resultCode' => 0, 'AcquirerRRN' => 'acquirer-1'])]);
+
+        $driver = $this->driver([], (new Invoice)->transactionId($transactionId));
+
+        if (!$isOwn) {
+            $this->expectException(InvalidPaymentException::class);
+        }
+
+        $this->assertSame('acquirer-1', $driver->verify()->getReferenceId());
+    }
+
+    public static function transactionIds(): array
+    {
+        $purchase = json_encode(['ResultData' => ['PurchaseToken' => 'token-1']]);
+
+        return [
+            'the purchase' => [$purchase, 'token-1', true],
+            'the purchase, and another token' => [$purchase, 'token-2', false],
+            'a purchase without a token' => ['{"ResultData":{}}', 'token-1', false],
+            'the token' => ['token-1', 'token-1', true],
+            'another token' => ['token-1', 'token-2', false],
+        ];
+    }
+
     #[DataProvider('refusedVerifications')]
     public function testVerifyFailsWithTheMessageOfTheGateway(array $answer, string $message, int $code): void
     {

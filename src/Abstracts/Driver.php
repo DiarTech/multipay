@@ -183,6 +183,23 @@ abstract class Driver implements DriverInterface
     }
 
     /**
+     * Retrieve a field the payer has to come back from the gateway with. The payer can change it, so it is only good to
+     * ask the gateway about.
+     *
+     * @throws InvalidPaymentException when it is missing, or is no single value
+     */
+    protected function requireCallbackField(string $name) : string
+    {
+        $value = $this->getRequest()->input($name);
+
+        if (!is_scalar($value) || (string) $value === '') {
+            throw new InvalidPaymentException("The \"$name\" of the callback is missing.");
+        }
+
+        return (string) $value;
+    }
+
+    /**
      * Refuse to refund a part of the payment, for the drivers that do not support partial refunds.
      *
      * @param int|float|null $amount in the currency of the invoice; the whole amount when null

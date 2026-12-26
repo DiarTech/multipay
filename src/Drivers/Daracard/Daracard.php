@@ -53,6 +53,8 @@ class Daracard extends Driver
 
     public function verify(): ReceiptInterface
     {
+        $this->requireOwnCallback();
+
         $result = $this->verifyTransaction();
         $resultArray = json_decode($result['content'], true);
 
@@ -63,12 +65,33 @@ class Daracard extends Driver
             );
         }
        
-        $receipt = $this->createReceipt($this->invoice->getDetail('referenceCode'));
+        $issuerNumber = $resultArray['IssuerRRN'] ?? '';
+        $acquirerNumber = $resultArray['AcquirerRRN'] ?? '';
+
+        $receipt = $this->createReceipt($this->invoice->getDetail('referenceCode') ?? (string) $acquirerNumber);
         $receipt->detail([
-            'referenceNo' => "IssuerRRN: {$resultArray['IssuerRRN']}, AcquirerRRN: {$resultArray['AcquirerRRN']}",
+            'referenceNo' => "IssuerRRN: {$issuerNumber}, AcquirerRRN: {$acquirerNumber}",
         ]);
 
         return $receipt;
+    }
+
+    /**
+     * The token comes with the browser of the payer, and has to be the one of the purchase of the invoice.
+     *
+     * @throws InvalidPaymentException
+     */
+    private function requireOwnCallback(): void
+    {
+        $token = $this->requireCallbackField('Token');
+        $transactionId = (string) $this->invoice->getTransactionId();
+        // purchase() keeps the whole answer of the gateway as the transaction id
+        $purchase = json_decode($transactionId, true);
+        $expected = is_array($purchase) ? $purchase['ResultData']['PurchaseToken'] ?? null : $transactionId;
+
+        if ($transactionId !== '' && (!is_scalar($expected) || (string) $expected !== $token)) {
+            throw new InvalidPaymentException('توکن بازگشتی از درگاه با توکن پرداخت مطابقت ندارد.');
+        }
     }
 
     protected function callApi(string $method, string $url, array $data = []): array

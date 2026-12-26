@@ -13,20 +13,24 @@ trait HasIranCurrency
      *
      * Without an amount on either side there is nothing to compare: an invoice made only to verify may have none.
      *
-     * @param bool $withFee whether the gateway may have added its fee to the amount, so the payer paid more
+     * @param bool           $withFee whether the gateway may have added its fee to the amount, so the payer paid more
+     * @param int|float|null $sent    the amount in rials the driver asked for, if not just the one of the invoice
      *
      * @throws AmountMismatchException
      */
-    protected function requireInvoiceAmount(Receipt $receipt, bool $withFee = false): void
-    {
+    protected function requireInvoiceAmount(
+        Receipt $receipt,
+        bool $withFee = false,
+        int|float|null $sent = null
+    ): void {
         $paid = $receipt->getFacts()->amount;
-        $expected = (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()));
+        $expected = $sent ?? $this->convertAmountToRial($this->invoice->getAmount());
 
         if ($paid === null || $expected <= 0) {
             return;
         }
 
-        if ($withFee ? $paid < $expected : $paid !== $expected) {
+        if (!$this->isSameAmount($paid, $expected) && (!$withFee || $paid < $expected)) {
             throw new AmountMismatchException($receipt);
         }
     }
@@ -46,9 +50,17 @@ trait HasIranCurrency
             throw new UnclearPaymentException($message, $code);
         }
 
-        if ($paid !== (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()))) {
+        if (!$this->isSameAmount($paid, $this->convertAmountToRial($this->invoice->getAmount()))) {
             throw new AmountMismatchException($receipt, $message, $code);
         }
+    }
+
+    /**
+     * There is no part of a rial, so whichever way it was rounded, the amount is the same.
+     */
+    private function isSameAmount(int $paid, int|float $expected): bool
+    {
+        return abs($paid - $expected) < 1;
     }
 
     /**

@@ -42,6 +42,7 @@ final class UnclearAnswerTest extends TestCase
         'behpardakht' => ['ResCode' => '0', 'RefId' => '100', 'SaleOrderId' => '5', 'SaleReferenceId' => '100'],
         'aqayepardakht' => ['tracking_number' => '100', 'transid' => '100'],
         'bitpay' => ['trans_id' => '100', 'id_get' => '100'],
+        'daracard' => ['Token' => '100'],
         'digify' => ['merchant_order_id' => '5', 'order_uuid' => '100'],
         'digipay' => ['type' => '0', 'trackingCode' => '100', 'providerId' => '5'],
         'fanavacard' => ['token' => '100', 'RefNum' => '100', 'ResNum' => '5', 'transactionAmount' => '10000'],

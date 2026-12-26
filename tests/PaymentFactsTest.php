@@ -30,6 +30,8 @@ class PaymentFactsTest extends TestCase
         $this->assertSame(10000, $facts->amount);
         $this->assertSame('12', $facts->referenceNumber);
         $this->assertSame(100, $facts->fee);
+        $this->assertSame(1000000, PaymentFacts::read(amount: '1,000,000')->amount);
+        $this->assertNull(PaymentFacts::read(amount: '1,00')->amount);
     }
 
     #[DataProvider('times')]

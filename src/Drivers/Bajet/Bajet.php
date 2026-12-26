@@ -32,7 +32,7 @@ class Bajet extends Driver implements Inquirable
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = $this->newHttpClient();
+        $this->client = $this->newHttpClient([RequestOptions::TIMEOUT => 80]);
     }
 
     public function purchase(): string
@@ -232,8 +232,6 @@ class Bajet extends Driver implements Inquirable
                 RequestOptions::HEADERS => $headers,
                 RequestOptions::HTTP_ERRORS => false,
                 RequestOptions::ALLOW_REDIRECTS => false,
-                RequestOptions::CONNECT_TIMEOUT => 10,
-                RequestOptions::TIMEOUT => 80,
             ]);
         } catch (GuzzleException) {
             // Do not expose credentials, tokens, or request bodies in exception messages.

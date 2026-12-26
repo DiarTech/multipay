@@ -2,22 +2,37 @@
 
 namespace Shetabit\Multipay\Http;
 
+use Psr\Http\Message\ResponseInterface;
+
 /**
  * Tells the body of an answer that has a meaning from an error page, an empty body and a broken one.
  */
 final class Answer
 {
     /**
+     * Whether the gateway answered with something that has a meaning, a refusal included.
+     *
+     * An error of the server, a page for people and an empty or broken body have none.
+     */
+    public static function isClear(ResponseInterface $response): bool
+    {
+        return $response->getStatusCode() < 500
+            && !in_array($response->getStatusCode(), [408, 429], true)
+            && self::hasMeaning((string) $response->getBody());
+    }
+
+    /**
      * Whether the body is a JSON or XML document that says something, a refusal included.
      *
-     * Plain text does not count: it may as well be the message of a proxy.
+     * Plain text does not count: it may as well be the message of a proxy. Neither do bare tags, like the errors PHP
+     * prints with a successful http status: XML has to begin with its declaration, or be a SOAP envelope.
      */
     public static function hasMeaning(string $body): bool
     {
         $body = trim($body);
 
         if (str_starts_with($body, '<')) {
-            return preg_match('/^(<\?xml[^>]*>\s*)?<([\w.-]+:)?(?!html\b|!doctype\b)[\w.-]+[\s>\/]/i', $body) === 1;
+            return preg_match('/^(<\?xml[^>]*>\s*<(?!html\b|!doctype\b)|<([\w.-]+:)?Envelope\b)/i', $body) === 1;
         }
 
         return !in_array(json_decode($body, true), [null, [], ''], true);

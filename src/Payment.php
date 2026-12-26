@@ -25,10 +25,13 @@ use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Exceptions\UnclearPurchaseException;
 use Shetabit\Multipay\Exceptions\UnclearRefundException;
+use Shetabit\Multipay\Http\Answer;
 use Shetabit\Multipay\Http\Traffic;
 use Shetabit\Multipay\Traits\HasPaymentEvents;
 use Shetabit\Multipay\Traits\InteractsWithRedirectionForm;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
+use InvalidArgumentException;
 use ReflectionClass;
 use Exception;
 use SoapFault;
@@ -584,7 +587,8 @@ class Payment
      *
      * When the driver gives up on its gateway, the last answer of the gateway decides: a timeout, an error of the
      * server and an empty or broken answer say nothing about the payment. What the driver itself recognized, as a
-     * refusal or otherwise, stays as it is, and so does what failed before a request was sent.
+     * refusal or otherwise, stays as it is, and so does what failed before a request was sent. A clear answer the
+     * driver did not expect, like an http status its client throws for, is a step that failed.
      *
      * @template T
      *
@@ -607,26 +611,48 @@ class Payment
         } catch (Throwable $exception) {
             $isPlain = in_array($exception::class, [$failed, InvalidPaymentException::class], true);
             $isRecognized = $isPlain ? $this->traffic->isAnswered() : is_a($exception, $failed);
+            $isRejected = !$isPlain && $exception instanceof BadResponseException && (
+                $this->traffic->isSent() ? $this->traffic->isAnswered() : Answer::isClear($exception->getResponse())
+            );
+
+            // the messages of the clients hold the url and a part of the answer, so they are only in the previous
+            // exception: mind that a log with the whole chain shows them
+            if ($isRejected) {
+                $status = $exception->getResponse()->getStatusCode();
+
+                throw new $failed("The gateway answered with the http status $status.", $status, $exception);
+            }
 
             if ($isRecognized || (!$this->traffic->isSent() && !$this->isUnreachable($exception))) {
                 throw $exception;
             }
 
-            // the messages of the clients hold the url and a part of the answer, so they stay out of this one
             throw new $unclear(
                 $isPlain ? $exception->getMessage() : 'The gateway could not be reached, or gave no clear answer.',
                 $isPlain ? $exception->getCode() : 0,
                 $exception
             );
+        } finally {
+            // the answer holds data of the payer
+            $this->traffic->reset();
         }
     }
 
     /**
-     * Whether the driver failed because its client could not get an answer of the gateway.
+     * Whether the driver failed because its client could not get a clear answer of the gateway.
      */
     private function isUnreachable(Throwable $exception) : bool
     {
         for ($cause = $exception; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+            // a setting the client does not take
+            if ($cause instanceof InvalidArgumentException) {
+                return false;
+            }
+
+            if ($cause instanceof BadResponseException) {
+                return !Answer::isClear($cause->getResponse());
+            }
+
             if ($cause instanceof GuzzleException || $cause instanceof SoapFault) {
                 return true;
             }
