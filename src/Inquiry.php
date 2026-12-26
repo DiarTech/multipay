@@ -4,6 +4,7 @@ namespace Shetabit\Multipay;
 
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Traits\HasDetail;
+use Shetabit\Multipay\Traits\HasPaymentFacts;
 
 /**
  * The state of a payment, as the gateway reported it to an inquiry.
@@ -13,6 +14,7 @@ use Shetabit\Multipay\Traits\HasDetail;
 final class Inquiry
 {
     use HasDetail;
+    use HasPaymentFacts;
 
     /**
      * Inquiry constructor.
