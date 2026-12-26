@@ -5,18 +5,32 @@ namespace Shetabit\Multipay\Drivers\Asanpardakht;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Cancelable;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Asanpardakht extends Driver implements Cancelable, Refundable
+/**
+ * Asan Pardakht Persian, with the services of its REST guide, version 1.2 (Ordibehesht 1398), read on 2026-12-26.
+ *
+ * The guide does not tell what the status codes mean, so none of them is taken as a refusal.
+ *
+ * @see http://mincdn.ir/userfiles/files/asanpardakht/RESTGate12.pdf
+ */
+class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable, Reversible, Settleable
 {
     use HasIranCurrency;
     const TokenURL = 'Token';
@@ -27,6 +41,11 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
     const VerifyURL = 'Verify';
     const CancelURL = 'Cancel';
     const ReverseURL = 'Reverse';
+
+    /**
+     * The status of a payment the gateway has no record of: not made, given up by the payer, or older than 45 minutes.
+     */
+    private const int NOT_FOUND = 472;
 
     /**
      * Asanpardakht constructor.
@@ -52,7 +71,11 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
         $result = $this->token();
 
         if (!isset($result['status_code']) || $result['status_code'] != 200) {
-            $this->purchaseFailed($result['status_code']);
+            $this->purchaseFailed($result['status_code'] ?? null);
+        }
+
+        if (!is_string($result['content']) || $result['content'] === '') {
+            throw new PurchaseFailedException('The gateway gave no token for the payment.');
         }
 
         $this->invoice->transactionId($result['content']);
@@ -79,8 +102,11 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
     }
 
     /**
-     * Verify payment
+     * Verify payment, which the gateway accepts within 30 minutes of it.
      *
+     * It settles the payment too. With the `autoSettle` setting off that is left to settle(), so the payment can still
+     * be taken back with reverse(). The gateway settles a verified payment by itself 12 hours after it, so a failed
+     * settlement does not fail the verification: the `settled` detail of the receipt tells about it.
      *
      * @throws InvalidPaymentException
      */
@@ -89,7 +115,7 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
         $result = $this->transactionResult();
 
         if (!isset($result['status_code']) || $result['status_code'] != 200) {
-            $this->verifyFailed($result['status_code']);
+            $this->verifyFailed($result['status_code'] ?? null);
         }
 
         // the invoice number of the callback must belong to the transaction that is being verified
@@ -99,6 +125,18 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
             throw new InvalidPaymentException('the transaction of the callback does not belong to this payment');
         }
 
+        if (empty($result['content']['payGateTranID'])) {
+            throw new UnclearPaymentException('The gateway gave no id for the payment.');
+        }
+
+        $facts = $this->factsOf($result['content']);
+        $amount = (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()));
+
+        // the payment is not verified yet, so the gateway gives a payment of another amount back by itself
+        if ($facts->amount !== null && $amount > 0 && $facts->amount !== $amount) {
+            throw new InvalidPaymentException('The paid amount is not the amount of the invoice.');
+        }
+
         // the requests about the verified payment read its pay gate transaction id from the invoice
         $this->invoice->referenceId($result['content']['payGateTranID']);
 
@@ -106,21 +144,110 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
         $verify_result = $this->verifyTransaction();
 
         if (!isset($verify_result['status_code']) || $verify_result['status_code'] != 200) {
-            $this->verifyFailed($verify_result['status_code']);
+            $this->verifyFailed($verify_result['status_code'] ?? null);
         }
 
         //step2: settlement
-        $this->settlement();
+        $isSettled = ($this->settings->autoSettle ?? true) && $this->isSettlementAccepted();
 
         $receipt = $this->createReceipt($result['content']['payGateTranID']);
         $receipt->detail([
             'traceNo' => $result['content']['payGateTranID'],
-            'referenceNo' => $result['content']['rrn'],
-            'transactionId' => $result['content']['refID'],
-            'cardNo' => $result['content']['cardNumber'],
+            'referenceNo' => $result['content']['rrn'] ?? null,
+            'transactionId' => $result['content']['refID'] ?? null,
+            'cardNo' => $result['content']['cardNumber'] ?? null,
+            'settled' => $isSettled,
         ]);
 
-        return $receipt;
+        return $receipt->withFacts($facts);
+    }
+
+    /**
+     * Ask the gateway for the settlement of the verified payment.
+     *
+     * The invoice needs the reference id of the receipt.
+     *
+     * @throws InvalidPaymentException
+     */
+    public function settle(): ReceiptInterface
+    {
+        return $this->operate(self::SettlementURL);
+    }
+
+    /**
+     * Ask the gateway for the payment, which it tells about for 45 minutes.
+     *
+     * The invoice needs the `localInvoiceId` detail it got at the purchase. The gateway only knows a payment that was
+     * made, and does not tell whether it is verified; without one it does not tell why.
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry(): Inquiry
+    {
+        try {
+            $result = $this->transactionResult();
+        } catch (GuzzleException $guzzleException) {
+            throw new InvalidPaymentException('ارتباط با درگاه پرداخت برقرار نشد.', 0, $guzzleException);
+        }
+
+        $payment = is_array($result['content'] ?? null) ? $result['content'] : [];
+
+        if ($result['status_code'] == self::NOT_FOUND) {
+            return new Inquiry('asanpardakht', PaymentStatus::UNKNOWN);
+        }
+
+        if ($result['status_code'] != 200 || empty($payment['payGateTranID'])) {
+            $this->verifyFailed($result['status_code']);
+        }
+
+        return new Inquiry('asanpardakht', PaymentStatus::PAID)
+            ->detail($payment)
+            ->withFacts($this->factsOf($payment));
+    }
+
+    /**
+     * Take the whole verified payment back, within 3 hours of it and before its settlement: verify() has to leave that
+     * out, with the `autoSettle` setting.
+     *
+     * The invoice needs the reference id of the receipt.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        return $this->operate(self::CancelURL, InvalidRefundException::class);
+    }
+
+    /**
+     * The gateway takes a verified payment back within 3 hours of it.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 180;
+    }
+
+    /**
+     * Whether the gateway accepted the settlement; it settles the payment later by itself when it did not.
+     */
+    private function isSettlementAccepted(): bool
+    {
+        try {
+            return ($this->settlement()['status_code'] ?? null) == 200;
+        } catch (GuzzleException) {
+            return false;
+        }
+    }
+
+    /**
+     * The facts of a transaction, by the names of the gateway.
+     */
+    private function factsOf(array $transaction): PaymentFacts
+    {
+        return PaymentFacts::read(
+            amount: $transaction['amount'] ?? null,
+            referenceNumber: $transaction['rrn'] ?? null,
+            cardNumber: $transaction['cardNumber'] ?? null,
+        );
     }
 
     /**
@@ -131,7 +258,7 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
      */
     protected function callApi(string $method, string $url, array $data = []): array
     {
-        $client = new Client(['base_uri' => $this->settings->apiRestPaymentUrl]);
+        $client = $this->newHttpClient(['base_uri' => $this->settings->apiRestPaymentUrl]);
 
         $response = $client->request($method, $url, [
             'json' => $data,
@@ -165,6 +292,8 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
     protected function token(): array
     {
         $localInvoiceId = $this->numericUuid();
+        // inquiry() asks for the payment with it
+        $this->invoice->detail('localInvoiceId', (string) $localInvoiceId);
         $query = (str_contains($this->settings->callbackUrl, '?') ? '&' : '?')
             . http_build_query(['invoice' => $localInvoiceId]);
 
@@ -182,6 +311,8 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
 
     /**
      * Give the whole payment back, with a reverse of the gateway.
+     *
+     * The guide only takes it for a payment that is not verified yet: use reverse() for a verified one.
      *
      * @throws InvalidRefundException
      */
@@ -235,6 +366,7 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
         return $this->createReceipt($payGateTransactionId)
             ->detail(is_array($result['content']) ? $result['content'] : []);
     }
+
     /**
      * send verify request
      */
@@ -278,7 +410,8 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
      *
      * The purchase sends a number as `localInvoiceId` and appends it to the callback url as `invoice`,
      * but returns the RefID of the gateway as the transaction id. Looking the transaction up with that
-     * RefID fails with "400 bad request", so the number of the callback is used whenever there is one.
+     * RefID fails with "400 bad request", so the number of the callback is used whenever there is one, and
+     * then the one the invoice kept.
      */
     protected function localInvoiceId(): string|int|null
     {
@@ -288,7 +421,7 @@ class Asanpardakht extends Driver implements Cancelable, Refundable
             return (string) $invoice;
         }
 
-        return $this->invoice->getTransactionId();
+        return $this->invoice->getDetail('localInvoiceId') ?? $this->invoice->getTransactionId();
     }
 
     /**
