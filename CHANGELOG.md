@@ -28,6 +28,12 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - **Digipay:** the purchase keeps its providerId as the `purchaseProviderId` detail. Store it, and give it to `verify()`.
   A refund request needs an id of its own, in `refundKey` or `providerId`.
 - **Cryptomus:** the purchase fails when the gateway answers with an invoice of another amount for the same order id.
+- **Yekpay:** `verify()` needs the authority of the payment, and compares the amount when both currencies are the same. The
+  `checkAmount` setting compares it always or never. Give `verify()` the transaction id of the purchase.
+- **Refah:** `verify()` refuses the token of another payment than the one of the transaction id.
+- **Azki and Etebarino:** `verify()` took an empty answer or an error page for a confirmation. Now only an answer that
+  can be one counts. Neither of them has a public document: try them with a payment of your own first.
+- **Azki:** the amounts of the `items` detail stay as they are, and are sent in rials.
 - **Paypal:** a completed order whose answer does not tell the state of its payment is an unclear payment.
 - **Daracard:** the purchase fails when the gateway gives no token.
 - **Zarinpal and Pna:** a payment that was verified before throws a `PreviouslyVerifiedException` when the invoice has no
@@ -49,6 +55,7 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - `Feature::REVERSE` (`Reversible`, `reverse()`, `reversalMinutes()`): taking the whole payment back shortly after it was
   made, apart from a refund. Asanpardakht, Behpardakht, Fanavacard, Irankish, Jibit, Nextpay, Pasargad, Payping, Pna,
   Saman, SEP, Sepehr and Zarinpal have it.
+- `InvalidRefundException::getRefundId()`, the id of a refund that the gateway made before it failed.
 - `PreviouslyVerifiedException::getReceipt()`, for the gateways that tell a payment again; `AmountMismatchException` and
   `SettlementFailedException`, with their receipts.
 - `inquiry()` for Asanpardakht, Behpardakht, Cryptomus, Irankish, Jibit, Pasargad, Paypal, Payping, Paystar, Pna,
@@ -63,12 +70,12 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 
 ### Fixed
 - The drivers sort the codes of their gateways by the documents, and the exceptions carry the codes.
-- An answer that is missing, empty or no document does not cause a warning or a `TypeError` in a driver any more.
+- An answer that is missing, empty or no document is no success in any driver, and ends in an exception of the package.
 - **Behpardakht:** a payment that is verified but not settled has a state of its own, and a payment that was accepted
   before is never given back.
 - Cryptomus, Parspal, Xendit and Yekpay compare the amount or the currency of a payment, as far as the gateway tells it.
 - A payment that was verified before has its receipt, when the invoice has its transaction id, in Aqayepardakht,
-  Bajet, Behpardakht, Bitpay, Gooyapay, IranDargah, Novinopay, Panapal, Pasargad, Pna, Sadad and Sepehr. Zibal tells it
+  Azki, Bajet, Behpardakht, Bitpay, Gooyapay, IranDargah, Novinopay, Panapal, Pasargad, Pna, Sadad and Sepehr. Zibal tells it
   with `inquiry()`.
 - The description of a SOAP service is read with the proxy and the time limits of the application, and a service whose
   description came over https is not called over http.

@@ -396,7 +396,7 @@ Every driver throws an `InvalidPaymentException` when the payment is not verifie
 catch them first to tell them apart:
 
 - `PreviouslyVerifiedException`: the gateway verified the payment before, for example when the payer reloads the
-  callback page (bajet, nano, novinopay, payping and zibal).
+  callback page. It has a receipt when the gateway tells the payment again.
 - `TimeoutException`: the gateway did not answer, so it is unknown whether it verified the payment (snapppay), the
   gateway is still verifying the payment and asks you to verify it again (payping), or the Nano network has not
   confirmed the payment yet (nano).
@@ -623,13 +623,21 @@ details a feature needs on the receipt: store them with the order, and give them
 - **zibal**: `refund()` needs the `accessToken` and the `refundAccountId` of the platform. **vandar**: the `business`,
   the `accessToken` and the `transId` detail. **shepa**: the `transaction_id` detail.
 - **irandargahv2**: the second version of the services of IranDargah, with a token. A refund that the bank leaves open
-  throws an `UnclearRefundException`: repeat it with the same `refundKey` within 24 hours. A refund that failed needs
-  another key. Every purchase is a new one, unless you give the same `purchaseKey` detail again.
+  throws an `UnclearRefundException`: repeat it with the same `refundKey`, which it needs, within 24 hours. When the
+  refund was made but not sent to the bank, `getRefundId()` of the exception tells its id. To send that one again after
+  it failed, give its id as the `refundId` detail with another `refundKey`; without the id, another key makes a second
+  refund. Every purchase is a new one, unless you give the same `purchaseKey` detail again.
 - **cryptomus**: the gateway answers an order id it knows with its old invoice. The purchase fails when that one is of
   another amount: give another `orderId` detail then.
 - **yekpay**: the gateway does not tell in which currency the paid amount is, so it is compared only when
   `fromCurrencyCode` and `toCurrencyCode` are the same, or with the `checkAmount` setting on. **Give `verify()` the
   transaction id of the purchase**: without it, a payer can come back with the payment of another order.
+- **azki**, **bajet**, **daracard**, **digify**, **etebarino**, **minipay**, **omidpay**, **parsian**, **payfa**,
+  **refah**, **snapppay**, **torobpay** and **vibe** have no public document, and the one of this version of
+  **rayanpay** is gone. Their drivers follow the code of the original, and none of their codes counts as a refusal. Try
+  them with a payment of your own first.
+- **payfa** and **minipay**: give `verify()` the transaction id of the purchase. Without it, a payer can come back with
+  the payment of another order, and the gateways tell no amount that could be compared.
 - **parspal** and **digify**: the gateway verifies what the browser of the payer brings. Refuse a reference id that
   another order of yours has already, and give `verify()` of digify the transaction id of the purchase. Digify does not
   document the amount it answers with, so compare the details of its receipt with your order.
