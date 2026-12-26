@@ -5,6 +5,7 @@ namespace Shetabit\Multipay\Http;
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\RequestException;
 use InvalidArgumentException;
 use SoapClient;
 use SoapFault;
@@ -30,7 +31,8 @@ final class ClientFactory
      * The http client of a driver.
      *
      * @param array<string, mixed> $options  what the gateway needs, set by its driver
-     * @param array<string, mixed> $settings the `http` setting of the application, which wins
+     * @param array<string, mixed> $settings the `http` setting of the application, which wins; a driver may still give
+     *                                       a single request the time limit its gateway asks for
      */
     public static function http(array $options = [], array $settings = []): Client
     {
@@ -42,8 +44,11 @@ final class ClientFactory
     /**
      * The soap client of a driver, which sends its calls with the http client of the driver.
      *
-     * The description of the service (WSDL) is read by PHP itself, with the same time limit and the same check of the
-     * certificate. The `wsdl` key of the `http` setting names a local copy to read instead, by the url it replaces.
+     * The description of the service (WSDL) is read with that client too, unless PHP has it in its cache. The `wsdl` key
+     * of the `http` setting names a local copy to read instead, by the url it replaces.
+     *
+     * Some gateways describe their service at an https url, but give its address as an http one: the calls go to the
+     * https address then, so that nobody between the server and the gateway can answer them.
      *
      * @param array<string, mixed> $options  the options of SoapClient
      * @param array<string, mixed> $settings the `http` setting of the application
@@ -59,15 +64,94 @@ final class ClientFactory
     ): SoapClient {
         $http = self::http($ciphers === null ? [] : ['curl' => [CURLOPT_SSL_CIPHER_LIST => $ciphers]], $settings);
 
-        $options['stream_context'] = self::streamContext(self::options([], $settings), $ciphers);
-
         // an anonymous class, so that the package loads without ext-soap
-        return new class ($settings['wsdl'][$wsdl] ?? $wsdl, $options, $http) extends SoapClient {
+        return new class ($wsdl, $settings['wsdl'][$wsdl] ?? $wsdl, $options, $http) extends SoapClient {
             private CookieJar|null $cookies = null;
 
-            public function __construct(string $wsdl, array $options, private readonly Client $http)
+            public function __construct(
+                private readonly string $url,
+                string $wsdl,
+                array $options,
+                private readonly Client $http
+            ) {
+                $loader = libxml_get_external_entity_loader();
+                $failure = null;
+
+                // PHP asks it for the description, and for the files the description refers to
+                libxml_set_external_entity_loader(
+                    function (string|null $public, string|null $file) use (&$failure): mixed {
+                        try {
+                            return $this->open((string) $file);
+                        } catch (GuzzleException $exception) {
+                            $failure = $exception;
+
+                            return null;
+                        }
+                    }
+                );
+
+                try {
+                    // PHP warns about what the fault tells, which an application may turn into another exception
+                    @parent::__construct($wsdl, $options);
+                } catch (SoapFault $fault) {
+                    throw $failure === null ? $fault : new SoapFault(
+                        'WSDL',
+                        'Could not read the description of the service'.self::reason($failure).'.'
+                    );
+                } finally {
+                    libxml_set_external_entity_loader($loader);
+                }
+            }
+
+            /**
+             * Read a file of the description with the http client; a local one is left to PHP.
+             *
+             * @return resource|string
+             */
+            private function open(string $file): mixed
             {
-                parent::__construct($wsdl, $options);
+                if (preg_match('#^https?://#i', $file) !== 1) {
+                    return $file;
+                }
+
+                $body = $this->http->request('GET', $this->secure($file), [
+                    'headers' => ['User-Agent' => 'PHP-SOAP/'.PHP_VERSION],
+                    'http_errors' => true,
+                ])->getBody();
+                $stream = fopen('php://temp', 'r+');
+                fwrite($stream, (string) $body);
+                rewind($stream);
+
+                return $stream;
+            }
+
+            /**
+             * The https url of an http one at the host whose description was read over https.
+             */
+            private function secure(string $url): string
+            {
+                $host = parse_url($url, PHP_URL_HOST);
+                $isSecured = parse_url($this->url, PHP_URL_SCHEME) === 'https'
+                    && is_string($host)
+                    && strcasecmp($host, (string) parse_url($this->url, PHP_URL_HOST)) === 0
+                    && in_array(parse_url($url, PHP_URL_PORT), [null, 80], true);
+
+                return $isSecured ? (string) preg_replace('#^http://([^/:]+)(:80)?(?=/|$)#i', 'https://$1', $url) : $url;
+            }
+
+            /**
+             * Why there is no answer, without the url and the answer the message of the client holds.
+             */
+            private static function reason(GuzzleException $exception): string
+            {
+                $response = $exception instanceof RequestException ? $exception->getResponse() : null;
+
+                if ($response !== null) {
+                    return ' (http status '.$response->getStatusCode().')';
+                }
+
+                // the number is only in the message, in every version of the client
+                return preg_match('/^cURL error \d+/', $exception->getMessage(), $error) === 1 ? " ($error[0])" : '';
             }
 
             public function __doRequest(
@@ -83,16 +167,16 @@ final class ClientFactory
                     : ['Content-Type' => 'text/xml; charset=utf-8', 'SOAPAction' => '"'.$action.'"'];
 
                 try {
-                    $response = $this->http->request('POST', $location, [
+                    $response = $this->http->request('POST', $this->secure($location), [
                         'headers' => ['User-Agent' => 'PHP-SOAP/'.PHP_VERSION] + $headers,
                         'body' => $request,
                         'cookies' => $this->cookies ??= new CookieJar(),
                         'allow_redirects' => ['strict' => true],
                         'http_errors' => false,
                     ]);
-                } catch (GuzzleException) {
+                } catch (GuzzleException $exception) {
                     // what SoapClient itself throws when it can not reach the service
-                    throw new SoapFault('HTTP', 'Could not get an answer of the service.');
+                    throw new SoapFault('HTTP', 'Could not get an answer of the service'.self::reason($exception).'.');
                 }
 
                 if ($oneWay) {
@@ -157,28 +241,5 @@ final class ClientFactory
                 .'path of a certificate bundle if PHP does not know the certificate.'
             );
         }
-    }
-
-    /**
-     * The stream context SoapClient reads the description of the service with.
-     *
-     * @return resource
-     */
-    private static function streamContext(array $options, string|null $ciphers): mixed
-    {
-        $ssl = ['verify_peer' => true, 'verify_peer_name' => true];
-
-        if (is_string($options['verify'])) {
-            $ssl[is_dir($options['verify']) ? 'capath' : 'cafile'] = $options['verify'];
-        }
-
-        if ($ciphers !== null) {
-            $ssl['ciphers'] = $ciphers;
-        }
-
-        // zero means no limit to Guzzle; the `default_socket_timeout` of PHP counts here then
-        $http = (float) $options['timeout'] > 0 ? ['timeout' => (float) $options['timeout']] : [];
-
-        return stream_context_create(['ssl' => $ssl, 'http' => $http]);
     }
 }
