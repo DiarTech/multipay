@@ -15,6 +15,7 @@ use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Drivers\Zarinpal\Strategies\Normal;
 use Shetabit\Multipay\Drivers\Zarinpal\Strategies\Sandbox;
 use Shetabit\Multipay\Drivers\Zarinpal\Strategies\Zaringate;
@@ -24,10 +25,12 @@ use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Request;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
-class Zarinpal extends Driver implements Inquirable, Refundable
+class Zarinpal extends Driver implements Inquirable, Refundable, Reversible
 {
     use InteractsWithZarinpal;
+    use SortsAnswers;
 
     public const string PURCHASE_URL = '/pg/v4/payment/request.json';
     public const string PAYMENT_URL = '/pg/StartPay/';
@@ -36,6 +39,16 @@ class Zarinpal extends Driver implements Inquirable, Refundable
     public const string REVERSE_URL = '/pg/v4/payment/reverse.json';
     public const string ZARINGATE_WSDL_URL = '/pg/services/WebGate/wsdl';
     public const string ZARINGATE_PAYMENT_URL = '/pg/StartPay/:authority/ZarinGate';
+
+    /**
+     * The codes of a reversal that was not accepted.
+     */
+    private const array REVERSAL_REFUSALS = [-9, -10, -11, -12, -13, -15, -16, -17, -19, -53, -54, -60, -62, -63];
+
+    /**
+     * The codes that leave a reversal open: an unexpected error, and "not successful, or reversed before".
+     */
+    private const array REVERSAL_UNCLEAR = [-52, -61];
 
     /**
      * Strategies map.
@@ -67,7 +80,7 @@ class Zarinpal extends Driver implements Inquirable, Refundable
         $this->invoice = $invoice;
         $this->settings = (object) $settings;
         $this->strategy = $this->getFreshStrategyInstance($this->invoice, $this->settings);
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -143,12 +156,24 @@ class Zarinpal extends Driver implements Inquirable, Refundable
     /**
      * Give the whole payment back, with a reverse that the gateway allows within 30 minutes of the payment.
      *
+     * It is the same as reverse(): the documents of the gateway have no service for a later or a partial refund.
+     *
      * @throws InvalidRefundException
      */
     public function refund(int|float|null $amount = null): ReceiptInterface
     {
         $this->requireWholeRefund($amount);
 
+        return $this->reverse();
+    }
+
+    /**
+     * Take the whole payment back within 30 minutes of it. The IP of the server has to be set for the terminal.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
         $authority = $this->invoice->getTransactionId();
 
         if ($authority === null || $authority === '') {
@@ -158,6 +183,14 @@ class Zarinpal extends Driver implements Inquirable, Refundable
         $answer = $this->call($this->getReverseUrl(), $authority, InvalidRefundException::class);
 
         return new Receipt('zarinpal', $authority)->detail($answer);
+    }
+
+    /**
+     * The gateway takes a payment back within 30 minutes of it.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 30;
     }
 
     /**
@@ -258,7 +291,13 @@ class Zarinpal extends Driver implements Inquirable, Refundable
         if (!empty($answer['errors']) || ($answer['data']['code'] ?? null) !== 100) {
             $code = $this->errorCode($answer);
 
-            throw new $exception($this->translateStatus($code), $code);
+            throw $this->failure(
+                $exception,
+                $this->translateStatus($code),
+                $code,
+                $exception === InvalidRefundException::class ? self::REVERSAL_REFUSALS : [],
+                self::REVERSAL_UNCLEAR
+            );
         }
 
         return $answer['data'];

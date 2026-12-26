@@ -9,10 +9,10 @@ use Shetabit\Multipay\Drivers\Zarinpal\Zarinpal;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
-use SoapClient;
 
 class Zaringate extends Driver
 {
@@ -47,14 +47,14 @@ class Zaringate extends Driver
             'AdditionalData' => $details,
         ];
 
-        $client = new SoapClient($this->getPurchaseUrl(), ['encoding' => 'UTF-8']);
+        $client = $this->newSoapClient($this->getPurchaseUrl(), ['encoding' => 'UTF-8']);
         $result = $client->PaymentRequest($data);
 
-        $status = $result->Status;
+        $status = $result->Status ?? null;
         if ($status != 100 || empty($result->Authority)) {
             throw new PurchaseFailedException(
                 $this->translateStatus($status, self::UNKNOWN_PAYMENT_ERROR),
-                $status
+                (int) $status
             );
         }
 
@@ -82,22 +82,23 @@ class Zaringate extends Driver
     public function verify(): ReceiptInterface
     {
         $authority = $this->invoice->getTransactionId() ?? $this->getRequest()->input('Authority');
-        $client = new SoapClient($this->getVerificationUrl(), ['encoding' => 'UTF-8']);
+        $client = $this->newSoapClient($this->getVerificationUrl(), ['encoding' => 'UTF-8']);
         $result = $client->PaymentVerification([
             'MerchantID' => $this->settings->merchantId,
             'Authority' => $authority,
             'Amount' => $this->convertAmountToToman($this->invoice->getAmount()),
         ]);
 
-        $status = $result->Status;
-        if ($status != 100) {
+        $status = $result->Status ?? null;
+        if ($status != 100 || empty($result->RefID)) {
             throw new InvalidPaymentException(
                 $this->translateStatus($status, self::UNKNOWN_PAYMENT_ERROR),
-                $status
+                (int) $status
             );
         }
 
-        return $this->createReceipt($result->RefID);
+        return $this->createReceipt($result->RefID)
+            ->withFacts(PaymentFacts::read(referenceNumber: $result->RefID));
     }
 
     /**

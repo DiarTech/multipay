@@ -10,15 +10,36 @@ use Shetabit\Multipay\Drivers\Zarinpal\Zarinpal;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
 class Normal extends Driver
 {
     use HasIranCurrency;
     use InteractsWithZarinpal;
+    use SortsAnswers;
 
+    /**
+     * The codes of a purchase that was not accepted, of https://www.zarinpal.com/docs/ as read on 2026-12-26.
+     */
+    private const array PURCHASE_REFUSALS = [
+        -9, -10, -11, -12, -13, -14, -15, -16, -17, -18, -19, -30, -31, -32, -33, -34, -35, -39, -40, -41,
+    ];
+
+    /**
+     * The codes of a payment that failed, or that the gateway does not know.
+     */
+    private const array PAYMENT_REFUSALS = [-51, -54, -55];
+
+    /**
+     * The codes of a gateway that failed itself, or that does not listen for now.
+     */
+    private const array PAYMENT_UNCLEAR = [-12, self::UNEXPECTED_ERROR];
+
+    private const int UNEXPECTED_ERROR = -52;
     /**
      * HTTP Client.
      */
@@ -31,7 +52,7 @@ class Normal extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -47,11 +68,17 @@ class Normal extends Driver
 
         $result = $this->post($this->getPurchaseUrl(), $this->purchasePayload($amount, $description));
 
-        if (!empty($result['errors']) || ($result['data']['code'] ?? null) != 100) {
+        if (!empty($result['errors'])
+            || ($result['data']['code'] ?? null) != 100
+            || empty($result['data']['authority'])
+        ) {
             $code = $result['errors']['code'] ?? $result['data']['code'] ?? 0;
-            throw new PurchaseFailedException(
+            throw $this->failure(
+                PurchaseFailedException::class,
                 $this->translateStatus($code, self::UNKNOWN_PAYMENT_ERROR),
-                $code
+                $code,
+                self::PURCHASE_REFUSALS,
+                [self::UNEXPECTED_ERROR]
             );
         }
 
@@ -78,10 +105,11 @@ class Normal extends Driver
     public function verify(): ReceiptInterface
     {
         $authority = $this->invoice->getTransactionId() ?? $this->getRequest()->input('Authority');
+        $amount = $this->convertAmountToRial($this->invoice->getAmount());
         $result = $this->post($this->getVerificationUrl(), [
             'merchant_id' => $this->settings->merchantId,
             'authority' => $authority,
-            'amount' => $this->convertAmountToRial($this->invoice->getAmount()),
+            'amount' => $amount,
         ]);
 
         $data = $result['data'] ?? [];
@@ -89,15 +117,18 @@ class Normal extends Driver
 
         if (empty($data) || !isset($data['ref_id']) || ($code != 100 && $code != 101)) {
             $errorCode = $result['errors']['code'] ?? $code ?? 0;
-            throw new InvalidPaymentException(
+            throw $this->failure(
+                InvalidPaymentException::class,
                 $this->translateStatus($errorCode, self::UNKNOWN_PAYMENT_ERROR),
-                $errorCode
+                $errorCode,
+                self::PAYMENT_REFUSALS,
+                self::PAYMENT_UNCLEAR
             );
         }
 
         $refId = $data['ref_id'];
 
-        return $this->createReceipt($refId)->detail([
+        $receipt = $this->createReceipt($refId)->detail([
             'code' => $code,
             'message' => $data['message'] ?? null,
             'card_hash' => $data['card_hash'] ?? null,
@@ -107,6 +138,15 @@ class Normal extends Driver
             'fee' => $data['fee'] ?? null,
             'order_id' => $data['order_id'] ?? null,
         ]);
+
+        // the gateway refuses to verify another amount than the paid one, so what was sent is what was paid
+        return $receipt->withFacts(PaymentFacts::read(
+            amount: $amount,
+            referenceNumber: $refId,
+            cardNumber: $data['card_pan'] ?? null,
+            cardHash: $data['card_hash'] ?? null,
+            fee: $data['fee'] ?? null,
+        ));
     }
 
     /**
@@ -143,7 +183,9 @@ class Normal extends Driver
             'http_errors' => false,
         ]);
 
-        return json_decode($response->getBody()->getContents(), true) ?? [];
+        $answer = json_decode($response->getBody()->getContents(), true);
+
+        return is_array($answer) ? $answer : [];
     }
 
     /**
