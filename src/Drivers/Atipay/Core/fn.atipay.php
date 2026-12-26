@@ -6,11 +6,13 @@ define('ATIPAY_REDIRECT_TO_PSP_URL', ATIPAY_URL . 'redirect-to-gateway');
 define('ATIPAY_VERIFY_URL', ATIPAY_URL . 'verify-payment');
 
 /**
+ * @param callable|null $post sends the params to the url, and retrieves the decoded answer
+ *
  * @return mixed[]
  */
-function fn_atipay_get_token($params): array
+function fn_atipay_get_token($params, callable|null $post = null): array
 {
-    $r = wsRequestPost(ATIPAY_TOKEN_URL, $params);
+    $r = ($post ?? 'wsRequestPost')(ATIPAY_TOKEN_URL, $params);
     $return = [];
     if ($r) {
         if (isset($r['status']) && !empty($r['status'])) {
@@ -93,9 +95,9 @@ function fn_check_callback_data(array $params): array
 /**
  * @return int[]|'خطا در تایید مبلغ پرداخت.در صورتیکه مبلغی از شما کسر شده باشد، برگشت داده می شود.'[]|'خطا در تایید اطلاعات پرداخت. در صورتیکه مبلغی از شما کسر شده باشد، برگشت داده می شود.'[]|'خطا در تایید نهایی پرداخت. در صورتیکه مبلغی از شما کسر شده باشد، برگشت داده می شود.'[]|''[]
  */
-function fn_atipay_verify_payment($params, $amount): array
+function fn_atipay_verify_payment($params, $amount, callable|null $post = null): array
 {
-    $r = wsRequestPost(ATIPAY_VERIFY_URL, $params);
+    $r = ($post ?? 'wsRequestPost')(ATIPAY_VERIFY_URL, $params);
     $return = [];
     if ($r) {
         if (isset($r['amount']) && !empty($r['amount'])) {

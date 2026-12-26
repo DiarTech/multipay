@@ -3,18 +3,31 @@ namespace Shetabit\Multipay\Drivers\Atipay;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
 require_once __DIR__ . '/Core/fn.atipay.php';
 
+/**
+ * Atipay, with the services of its payment document, version 1.3 (Shahrivar 1400), and the deadline of its document of
+ * errors and questions, version 1.1 (Khordad 1405), both read on 2026-12-26.
+ *
+ * Neither has a list of the errors of its services, so none of them is taken as a refusal.
+ *
+ * @see https://www.atipay.net/wp-content/uploads/2026/08/AtipayPGV1.pdf
+ * @see https://www.atipay.net/wp-content/uploads/2026/08/AtiPay-FAQ-V1.0.pdf
+ */
 class Atipay extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
 
     public const string TOKEN_URL = '/v1/get-token';
@@ -38,7 +51,7 @@ class Atipay extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -57,7 +70,6 @@ class Atipay extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function purchase(): string|int|null
     {
@@ -65,7 +77,6 @@ class Atipay extends Driver
 
         $order_id = $this->invoice->getUuid();
         $mobile = $this->extractDetails('mobile');
-        $this->extractDetails('description');
         $apikey = $this->settings->apikey;
         $redirectUrl = $this->settings->callbackUrl;
 
@@ -74,9 +85,13 @@ class Atipay extends Driver
             'invoiceNumber'=>$order_id,
             'amount'=>$amount,
             'cellNumber'=>$mobile,
+            'description'=>$this->extractDetails('description') ?? $this->settings->description ?? null,
         ];
 
-        $r = fn_atipay_get_token($token_params);
+        $r = fn_atipay_get_token(
+            $token_params,
+            fn (string $url, array $params) => $this->post(self::TOKEN_URL, $params, PurchaseFailedException::class)
+        );
         if ($r['success'] == 1) {
             $token = $r['token'];
             $this->tokenId = $token;
@@ -99,11 +114,11 @@ class Atipay extends Driver
     }
 
     /**
-     * Verify payment
+     * Verify payment, which the gateway accepts within 30 minutes of it.
      *
+     * The gateway does not tell which invoice the `referenceNumber` of the callback belongs to: take each one only once.
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify(): ReceiptInterface
     {
@@ -112,26 +127,78 @@ class Atipay extends Driver
         if ($result['success'] == 1) { //will verify here
             $apiKey = $this->settings->apikey;
             $amount = $this->convertAmountToRial($this->invoice->getAmount());
-            $verify_params = ['apiKey' => $apiKey,
-                'referenceNumber' => $params['referenceNumber']
-            ];
+            $referenceNumber = $params['referenceNumber'] ?? null;
+            $reservationNumber = $params['reservationNumber'] ?? null;
+            $transactionId = (string) $this->invoice->getTransactionId();
 
-            $r = fn_atipay_verify_payment($verify_params, $amount);
+            if (!is_scalar($referenceNumber) || (string) $referenceNumber === '') {
+                throw new InvalidPaymentException('شماره پیگیری پرداخت در بازگشت از درگاه نیست.');
+            }
+
+            // the callback has to be about the payment of the invoice
+            if ($transactionId !== '' && (string) $reservationNumber !== $transactionId) {
+                throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
+            }
+
+            $verify_params = ['apiKey' => $apiKey,
+                'referenceNumber' => $referenceNumber
+            ];
+            $answer = null;
+
+            $r = fn_atipay_verify_payment(
+                $verify_params,
+                $amount,
+                function (string $url, array $params) use (&$answer): mixed {
+                    return $answer = $this->post(self::VERIFICATION_URL, $params, InvalidPaymentException::class);
+                }
+            );
+            $rrn = $this->getRequest()->input('rrn');
+            $pan = $params['maskedPan'] ?? null;
+            $receipt = $this->createReceipt($referenceNumber)
+                ->detail([
+                    'referenceNo' => $referenceNumber,
+                    'rrn' => $rrn,
+                    'pan' => $pan,
+                ])
+                ->withFacts(PaymentFacts::read(
+                    amount: $answer['amount'] ?? null,
+                    referenceNumber: $rrn,
+                    cardNumber: $pan,
+                    cardFromCallback: true,
+                ));
+
             if ($r['success'] == 0) { //veriy failed
                 $error_message = $r['errorMessage'];
-                throw new InvalidPaymentException($error_message);
+
+                if (!empty($answer['amount'])) {
+                    throw new AmountMismatchException($receipt, $error_message);
+                }
+
+                $code = $answer['errorCode'] ?? null;
+
+                throw new InvalidPaymentException($error_message, is_numeric($code) ? (int) $code : 0);
             }
-            //success
-            $receipt =  $this->createReceipt($params['referenceNumber']);
-            $receipt->detail([
-                'referenceNo' => $params['referenceNumber'],
-                'rrn' => $this->getRequest()->input('rrn'),
-                'pan' => $params['maskedPan']
-            ]);
+
             return $receipt;
         }
         $error_message = $result['error'];
         throw new InvalidPaymentException($error_message, (int)$result['success']);
+    }
+
+    /**
+     * Send the params to the gateway, and retrieve its answer.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function post(string $path, array $params, string $exception): mixed
+    {
+        $response = $this->ask('POST', $this->buildUrl($path), ['json' => $params], $exception);
+
+        return $response->getStatusCode() === 200
+            ? json_decode((string) $response->getBody(), true)
+            : ['error' => 'Y', 'message' => $response->getStatusCode()];
     }
 
     /**
