@@ -6,7 +6,6 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
@@ -149,7 +148,7 @@ class Aqayepardakht extends Driver
         ));
 
         if (!$isVerified) {
-            throw (new PreviouslyVerifiedException($this->getErrorMessage($code), $code))->withReceipt($receipt);
+            throw $this->verifiedBefore($this->getErrorMessage($code), $code, $receipt);
         }
 
         return $receipt;

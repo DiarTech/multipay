@@ -51,6 +51,15 @@ class AqayepardakhtServicesTest extends ServiceTestCase
         $this->assertSame('333', $exception->getReceipt()?->getReferenceId());
     }
 
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $payment = $this->payment($this->code(2))->transactionId('');
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
     public function testVerifyRefusesTheCallbackOfAnotherPayment(): void
     {
         $payment = $this->payment($this->answer(['status' => 'success']), 'trans-2');

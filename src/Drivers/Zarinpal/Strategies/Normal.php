@@ -100,6 +100,9 @@ class Normal extends Driver
     /**
      * Verify payment.
      *
+     * A payment that was verified before has its receipt again, with 101 as its `code` detail, when the invoice has the
+     * transaction id of the purchase.
+     *
      * @throws InvalidPaymentException
      */
     public function verify(): ReceiptInterface
@@ -138,6 +141,11 @@ class Normal extends Driver
             'fee' => $data['fee'] ?? null,
             'order_id' => $data['order_id'] ?? null,
         ]);
+
+        // a payment that was verified before: without the id of the invoice it may be the one of another order
+        if ($code == 101 && (string) $this->invoice->getTransactionId() === '') {
+            throw $this->verifiedBefore($this->translateStatus($code, self::UNKNOWN_PAYMENT_ERROR), 101);
+        }
 
         // the gateway refuses to verify another amount than the paid one, so what was sent is what was paid
         return $receipt->withFacts(PaymentFacts::read(

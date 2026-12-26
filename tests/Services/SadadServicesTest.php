@@ -83,6 +83,15 @@ class SadadServicesTest extends ServiceTestCase
         $this->assertSame('444', $exception->getReceipt()?->getReferenceId());
     }
 
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $payment = $this->payment(['ResCode' => 100] + self::VERIFIED);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
     #[DataProvider('successCodes')]
     public function testAPaymentOfAnotherAmountIsNeverAccepted(int $code): void
     {

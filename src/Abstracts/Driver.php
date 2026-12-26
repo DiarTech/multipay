@@ -8,6 +8,7 @@ use Shetabit\Multipay\Contracts\DriverInterface;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Http\ClientFactory;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\RedirectionForm;
@@ -197,6 +198,24 @@ abstract class Driver implements DriverInterface
         }
 
         return (string) $value;
+    }
+
+    /**
+     * The exception for a payment the gateway verified before.
+     *
+     * It has the receipt only when the invoice has the transaction id of the purchase. Without that, the gateway was asked
+     * about what the browser of the payer brought, which may be the payment of another order.
+     */
+    protected function verifiedBefore(
+        string $message,
+        int $code,
+        ReceiptInterface|null $receipt = null
+    ) : PreviouslyVerifiedException {
+        $exception = new PreviouslyVerifiedException($message, $code);
+
+        return $receipt === null || (string) $this->invoice->getTransactionId() === ''
+            ? $exception
+            : $exception->withReceipt($receipt);
     }
 
     /**

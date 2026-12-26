@@ -10,7 +10,6 @@ use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
-use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Inquiry;
@@ -57,9 +56,10 @@ class Pna extends Driver implements Inquirable, Reversible
     ];
 
     /**
-     * The codes of a payment that is not given back: not eligible, not paid or not found.
+     * The codes of a payment that is not given back: not eligible, not paid or not found. Not 77, about its day: it may
+     * have been reversed before.
      */
-    private const array REVERSAL_REFUSALS = [-1552, 25, 40, 77];
+    private const array REVERSAL_REFUSALS = [-1552, 25, 40];
 
     /**
      * The codes of a gateway or a bank that is out of order, or that is still busy with the payment.
@@ -165,10 +165,15 @@ class Pna extends Driver implements Inquirable, Reversible
         $refId = $result['rrn'] ?? null;
         $hasReference = is_scalar($refId) && !in_array((string) $refId, ['', '0'], true);
 
-        if (in_array($status, self::ALREADY_CONFIRMED, true)) {
-            $exception = new PreviouslyVerifiedException('این تراکنش قبلا تایید شده است.', (int) $status);
-
-            throw $hasReference ? $exception->withReceipt($this->receiptOf($result)) : $exception;
+        // 2 is a payment that was confirmed before too: without the id of the invoice it may be the one of another order
+        if (in_array($status, self::ALREADY_CONFIRMED, true)
+            || ($status === '2' && (string) $this->invoice->getTransactionId() === '')
+        ) {
+            throw $this->verifiedBefore(
+                'این تراکنش قبلا تایید شده است.',
+                (int) $status,
+                $hasReference ? $this->receiptOf($result) : null
+            );
         }
 
         if ($status !== '0' && $status !== '2') {

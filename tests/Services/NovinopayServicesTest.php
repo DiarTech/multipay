@@ -95,6 +95,17 @@ class NovinopayServicesTest extends ServiceTestCase
         $this->assertSame('333', $exception->getReceipt()?->getReferenceId());
     }
 
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $payment = $this->paymentWith('novinopay', [
+            $this->answer(['status' => '101', 'data' => self::DATA]),
+        ], [], ['PaymentStatus' => 'OK', 'Authority' => 'authority-2'])->amount(1000);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
     #[DataProvider('verificationCodes')]
     public function testVerifySortsTheCodesOfTheGateway(array $answer, string $kind): void
     {

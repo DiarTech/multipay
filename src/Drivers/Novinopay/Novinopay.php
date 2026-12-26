@@ -173,7 +173,7 @@ class Novinopay extends Driver
         $this->requireInvoiceAmount($receipt);
 
         if ($status === '101') {
-            throw new PreviouslyVerifiedException($this->errorMessage($body), 101)->withReceipt($receipt);
+            throw $this->verifiedBefore($this->errorMessage($body), 101, $receipt);
         }
 
         return $receipt;

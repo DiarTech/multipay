@@ -76,6 +76,32 @@ class PnaServicesTest extends ServiceTestCase
         $this->assertSame('713460789', $exception->getReceipt()?->getReferenceId());
     }
 
+    #[DataProvider('repeated')]
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(int $status): void
+    {
+        $payment = $this->paymentWith('pna', [
+            $this->answer(['Status' => $status] + self::CONFIRMED),
+        ], [], ['Token' => '42']);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
+    public static function repeated(): array
+    {
+        return ['confirmed before' => [2508], 'confirmed' => [2]];
+    }
+
+    public function testAConfirmedPaymentOfTheInvoiceIsVerified(): void
+    {
+        $receipt = $this->paymentWith('pna', [$this->answer(['Status' => 2] + self::CONFIRMED)])
+            ->transactionId(41)
+            ->verify();
+
+        $this->assertSame('713460789', $receipt->getReferenceId());
+    }
+
     #[DataProvider('states')]
     public function testAnInquiryTellsTheStateOfThePayment(int $status, PaymentStatus $expected): void
     {
@@ -138,6 +164,8 @@ class PnaServicesTest extends ServiceTestCase
     {
         return [
             'not eligible' => [-1552, self::REFUSED],
+            // or it was reversed before
+            'another day' => [77, self::PLAIN],
             'on its way' => [-1507, self::UNCLEAR],
             'the gateway failed' => [96, self::UNCLEAR],
             'an unknown code' => [-9999, self::PLAIN],

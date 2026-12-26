@@ -6,7 +6,6 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
@@ -158,9 +157,11 @@ class IranDargah extends Driver
         $status = $this->statusOf($body);
 
         if ($status === 101) {
-            $exception = new PreviouslyVerifiedException($this->translateStatus($status), $status);
-
-            throw empty($body['refId']) ? $exception : $exception->withReceipt($this->receiptOf($body));
+            throw $this->verifiedBefore(
+                $this->translateStatus($status),
+                $status,
+                empty($body['refId']) ? null : $this->receiptOf($body)
+            );
         }
 
         if ($status !== 100 || empty($body['refId'])) {
