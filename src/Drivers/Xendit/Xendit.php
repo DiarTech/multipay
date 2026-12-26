@@ -8,16 +8,51 @@ use GuzzleHttp\Exception\GuzzleException;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
+use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 
-class Xendit extends Driver implements Inquirable
+/**
+ * Xendit, with the invoices of its archived API reference and the refunds of its Payments API 3.0.0, read on
+ * 2026-12-26.
+ *
+ * @see https://archive.developers.xendit.co/api-reference/
+ * @see https://docs.xendit.co/apidocs/create-a-refund.md
+ */
+class Xendit extends Driver implements Inquirable, Refundable
 {
+    use AsksGateway;
+
+    /**
+     * The errors of a refund that gives no money back. The ones about the amount are not here: a refund that was made
+     * before gives them too.
+     */
+    private const array REFUND_REFUSALS = [
+        'FAILED',
+        'REFUND_NOT_SUPPORTED',
+        'PARTIAL_REFUND_NOT_SUPPORTED',
+        'PARTIAL_REFUND_COUNTS_EXCEEDED',
+        'INSUFFICIENT_BALANCE',
+        'INELIGIBLE_TRANSACTION',
+    ];
+
+    /**
+     * The errors of a refund that is still going on, or of a gateway that is out of order.
+     */
+    private const array REFUND_UNCLEAR = [
+        'REFUND_IN_PROGRESS',
+        'REFUND_TEMPORARILY_UNAVAILABLE',
+        'CHANNEL_UNAVAILABLE',
+        'SERVER_ERROR',
+    ];
     protected Client $client;
     protected string $invoiceId;
     protected string $invoiceUrl;
@@ -135,7 +170,7 @@ class Xendit extends Driver implements Inquirable
         }
 
         try {
-            $response = $this->client->get("v2/invoices/{$invoiceId}");
+            $response = $this->client->get('v2/invoices/' . rawurlencode((string) $invoiceId));
             $result = json_decode((string) $response->getBody(), true);
 
             if (!isset($result['id'])) {
@@ -144,14 +179,17 @@ class Xendit extends Driver implements Inquirable
 
             // a paid invoice becomes settled once its money reaches the balance of the merchant
             if (!in_array(strtoupper((string) ($result['status'] ?? '')), ['PAID', 'SETTLED'], true)) {
-                throw new InvalidPaymentException(
-                    'Invoice not paid. Status: ' . ($result['status'] ?? 'Unknown')
+                throw $this->failure(
+                    InvalidPaymentException::class,
+                    'Invoice not paid. Status: ' . ($result['status'] ?? 'Unknown'),
+                    strtoupper((string) ($result['status'] ?? '')),
+                    ['EXPIRED']
                 );
             }
 
             // Verify amount matches
-            if ($result['amount'] != $this->invoice->getAmount()) {
-                throw new InvalidPaymentException('Invoice amount mismatch.');
+            if (($result['amount'] ?? null) != $this->invoice->getAmount()) {
+                throw new AmountMismatchException($this->createReceipt($result), 'Invoice amount mismatch.');
             }
 
             return $this->createReceipt($result);
@@ -207,7 +245,8 @@ class Xendit extends Driver implements Inquirable
         }
 
         try {
-            $result = json_decode((string) $this->client->get("v2/invoices/{$invoiceId}")->getBody(), true);
+            $response = $this->client->get('v2/invoices/' . rawurlencode((string) $invoiceId));
+            $result = json_decode((string) $response->getBody(), true);
         } catch (GuzzleException $e) {
             throw new InvalidPaymentException('Failed to get invoice: ' . $e->getMessage(), $e->getCode(), $e);
         }
@@ -225,5 +264,57 @@ class Xendit extends Driver implements Inquirable
         };
 
         return new Inquiry('xendit', $status)->detail($result);
+    }
+
+    /**
+     * Give the payment, or a part of it, back.
+     *
+     * The invoice needs the `payment_id` detail of the receipt: the gateway does not take the id of its invoice here.
+     * Set a `refundKey` detail, an own id for each refund, to find a refund without a clear answer again. The
+     * `refundReason` detail is one of the reasons of the gateway.
+     *
+     * A refund can stay pending: see `status` in the details of the receipt. Not every channel takes a partial one.
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        $paymentId = $this->invoice->getDetail('payment_id');
+
+        if (!is_scalar($paymentId) || (string) $paymentId === '') {
+            throw new InvalidRefundException('The "payment_id" of the receipt is missing.');
+        }
+
+        $data = [
+            'reference_id' => (string) ($this->invoice->getDetail('refundKey') ?? bin2hex(random_bytes(16))),
+            'payment_id' => (string) $paymentId,
+            'reason' => $this->invoice->getDetail('refundReason') ?? 'REQUESTED_BY_CUSTOMER',
+        ];
+
+        if ($amount !== null) {
+            $data['amount'] = $amount;
+        }
+
+        $refund = $this->fields($this->ask('POST', 'v3/refunds', [
+            'headers' => ['api-version' => '2024-11-11'],
+            'json' => $data,
+        ], InvalidRefundException::class));
+
+        if (!in_array($refund['status'] ?? null, ['SUCCEEDED', 'PENDING'], true)) {
+            throw $this->failure(
+                InvalidRefundException::class,
+                $refund['message'] ?? $refund['failure_code'] ?? 'The refund failed.',
+                $refund['error_code'] ?? $refund['status'] ?? null,
+                self::REFUND_REFUSALS,
+                self::REFUND_UNCLEAR
+            );
+        }
+
+        return (new Receipt('xendit', $this->invoice->getReferenceId() ?? $paymentId))->detail($refund);
+    }
+
+    public static function supportsPartialRefunds(): bool
+    {
+        return true;
     }
 }
