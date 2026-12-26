@@ -3,19 +3,50 @@
 namespace Shetabit\Multipay\Drivers\Saman;
 
 use Shetabit\Multipay\Abstracts\Driver;
-use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 use SoapClient;
+use SoapFault;
 
-class Saman extends Driver
+/**
+ * The old web service of Saman; the newer one is the `sep` driver.
+ *
+ * Its guides (Esfand 95 and Khordad 1396) were read on 2026-12-26 from copies: the company does not publish them any
+ * more.
+ *
+ * @see https://sepidan.net/sites/default/files/content/gateways/saman-mp-specifications.pdf
+ */
+class Saman extends Driver implements Reversible
 {
     use HasIranCurrency;
+    use SortsAnswers;
 
+    /**
+     * The code of a payment that does not exist.
+     *
+     * -6 is about a payment that was reversed and about one that is too old, which may have been verified in time.
+     */
+    private const array PAYMENT_REFUSALS = [-14];
+
+    /**
+     * The codes of a payment that is not given back.
+     */
+    private const array REVERSAL_REFUSALS = [-1, -14];
+
+    /**
+     * The code of an error of the gateway itself, and answers without a code.
+     */
+    private const array UNCLEAR_CODES = ['', 0, -16];
     public const string PURCHASE_URL = '/Payments/InitPayment.asmx?WSDL';
     public const string PAYMENT_URL = '/payment.aspx';
     public const string VERIFICATION_URL = '/payments/referencepayment.asmx?WSDL';
@@ -60,8 +91,9 @@ class Saman extends Driver
 
         $status = (int)$response;
 
-        if ($status < 0) { // if something has done in a wrong way
-            $this->purchaseFailed($response);
+        // if something has done in a wrong way
+        if ($status < 0 || !is_scalar($response) || (string) $response === '') {
+            $this->purchaseFailed(is_scalar($response) ? (string) $response : null);
         }
 
         // pay() sends the token to the payment page
@@ -118,18 +150,14 @@ class Saman extends Driver
         ];
 
         $soap = $this->soapClient($this->buildUrl(self::VERIFICATION_URL));
-        $status = (int)$soap->VerifyTransaction($data['RefNum'], $data['merchantId']);
+        $status = $this->number($soap->VerifyTransaction($data['RefNum'], $data['merchantId']));
 
-        if ($status < 0) {
+        // nothing or zero is no amount, so it is no payment of another amount either
+        if ($status <= 0) {
             $this->notVerified($status);
         }
 
         $verifiedAmount = $status; // if status is bigger than 0 , it represents amount
-        if ($verifiedAmount !== $this->convertAmountToRial($this->invoice->getAmount())) {
-            $soap->reverseTransaction1($data['RefNum'], $data['merchantId'], $data['password'], $verifiedAmount);
-            $status = -100;
-            $this->notVerified($status);
-        }
 
         $receipt =  $this->createReceipt($data['RefNum']);
         $receipt->detail([
@@ -138,8 +166,76 @@ class Saman extends Driver
             'transactionId' => $this->getRequest()->input('RefNum'),
             'cardNo' => $this->getRequest()->input('SecurePan'),
         ]);
+        $receipt->withFacts(PaymentFacts::read(
+            amount: $verifiedAmount,
+            referenceNumber: $this->getRequest()->input('RRN'),
+            cardNumber: $this->getRequest()->input('SecurePan'),
+            cardFromCallback: true,
+        ));
+
+        // the gateway leaves comparing the amount to the merchant, who has to give the whole sum back
+        if ($verifiedAmount !== (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()))) {
+            try {
+                $soap->reverseTransaction1($data['RefNum'], $data['merchantId'], $data['password'], $verifiedAmount);
+            } catch (SoapFault) {
+                // the payment is still one of another amount, and the receipt tells which one to look into
+            }
+
+            throw new AmountMismatchException($receipt, $this->translateResult(-100), -100);
+        }
 
         return $receipt;
+    }
+
+    /**
+     * Take the whole payment back, within 30 minutes of it.
+     *
+     * The invoice needs the reference id of the receipt.
+     *
+     * @throws InvalidRefundException
+     * @throws SoapFault
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $refNum = $this->requireReferenceId(InvalidRefundException::class);
+        $merchantId = $this->settings->merchantId;
+
+        $status = $this->number(
+            $this->soapClient($this->buildUrl(self::VERIFICATION_URL))->reverseTransaction(
+                (string) $refNum,
+                $merchantId,
+                $this->settings->username ?? $merchantId,
+                $this->settings->password
+            )
+        );
+
+        if ($status !== 1) {
+            throw $this->failure(
+                InvalidRefundException::class,
+                $this->translateResult($status),
+                $status,
+                self::REVERSAL_REFUSALS,
+                self::UNCLEAR_CODES
+            );
+        }
+
+        return $this->createReceipt($refNum);
+    }
+
+    /**
+     * The gateway takes a payment back within 30 minutes of it.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 30;
+    }
+
+    /**
+     * The whole number the web service answered with, which sends a decimal one; zero when it is no number.
+     */
+    private function number(mixed $answer): int
+    {
+        return is_numeric($answer) ? (int) round((float) $answer) : 0;
     }
 
     /**
@@ -155,17 +251,10 @@ class Saman extends Driver
      */
     protected function soapClient(string $wsdl): SoapClient
     {
-        return new SoapClient(
+        return $this->newSoapClient(
             $wsdl,
-            [
-                'encoding'       => 'UTF-8',
-                'cache_wsdl'     => WSDL_CACHE_NONE,
-                'stream_context' => stream_context_create([
-                    'ssl' => [
-                        'ciphers' => 'DEFAULT:!DH',
-                    ],
-                ]),
-            ]
+            ['encoding' => 'UTF-8', 'cache_wsdl' => WSDL_CACHE_NONE],
+            'DEFAULT:!DH'
         );
     }
 
@@ -208,10 +297,13 @@ class Saman extends Driver
             96 => 'کلیه خطاهای دیگر بانکی باعث ایجاد چنین خطایی می گردد.',
         ];
 
-        if (array_key_exists($status, $translations)) {
-            throw new PurchaseFailedException($translations[$status]);
-        }
-        throw new PurchaseFailedException('خطای ناشناخته ای رخ داده است.');
+        throw $this->failure(
+            PurchaseFailedException::class,
+            $translations[(string) $status] ?? 'خطای ناشناخته ای رخ داده است.',
+            $status,
+            [],
+            ['']
+        );
     }
 
     /**
@@ -221,7 +313,21 @@ class Saman extends Driver
      *
      * @throws InvalidPaymentException
      */
-    private function notVerified(int $status): void
+    private function notVerified(int $status): never
+    {
+        throw $this->failure(
+            InvalidPaymentException::class,
+            $this->translateResult($status),
+            $status,
+            self::PAYMENT_REFUSALS,
+            self::UNCLEAR_CODES
+        );
+    }
+
+    /**
+     * The message of the result of a verification or a reversal.
+     */
+    private function translateResult(int $status): string
     {
         $translations = [
             -1 => 'خطا در پردازش اطلاعات ارسالی (مشکل در یکی از ورودی ها و ناموفق بودن فراخوانی متد برگشت تراکنش)',
@@ -244,9 +350,6 @@ class Saman extends Driver
             -101 => 'اطلاعات پرداخت با فاکتور همخوانی ندارد.',
         ];
 
-        if (array_key_exists($status, $translations)) {
-            throw new InvalidPaymentException($translations[$status], (int)$status);
-        }
-        throw new InvalidPaymentException('خطای ناشناخته ای رخ داده است.', $status);
+        return $translations[$status] ?? 'خطای ناشناخته ای رخ داده است.';
     }
 }
