@@ -5,17 +5,26 @@ namespace Shetabit\Multipay\Drivers\Cryptomus;
 use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 
-class Cryptomus extends Driver
+class Cryptomus extends Driver implements Inquirable, Refundable
 {
+    use AsksGateway;
+
     public const string PURCHASE_URL = '/v1/payment';
     public const string VERIFICATION_URL = '/v1/payment/info';
+    public const string REFUND_URL = '/v1/payment/refund';
 
     /**
      * The payment statuses of an invoice that has been paid: with the exact amount, or with more than that.
@@ -23,6 +32,32 @@ class Cryptomus extends Driver
      * @see https://doc.cryptomus.com/merchant-api/payments/payment-statuses
      */
     protected const PAID_STATUSES = ['paid', 'paid_over'];
+
+    /**
+     * The payment statuses of an invoice that will not be paid, or whose money went back.
+     */
+    private const array LOST_STATUSES = ['fail', 'cancel', 'refund_paid'];
+
+    /**
+     * The payment statuses that settle nothing yet: the chain has not confirmed the payment, or the gateway is at it.
+     */
+    private const array OPEN_STATUSES = [
+        'process',
+        'check',
+        'confirm_check',
+        'wrong_amount_waiting',
+        'system_fail',
+        'refund_process',
+        'locked',
+    ];
+
+    /**
+     * The answers to a refund that gives no money back.
+     */
+    private const array REFUND_REFUSALS = [
+        'Payment was not found',
+        'Refunds are made only for completed payments',
+    ];
 
     protected Client $client;
 
@@ -112,12 +147,78 @@ class Cryptomus extends Driver
         $status = $result['payment_status'] ?? null;
 
         if (!in_array($status, self::PAID_STATUSES, true)) {
-            throw new InvalidPaymentException(
-                sprintf('The invoice has not been paid, its payment status is [%s].', $status ?? 'unknown')
+            throw $this->failure(
+                InvalidPaymentException::class,
+                sprintf('The invoice has not been paid, its payment status is [%s].', $status ?? 'unknown'),
+                $status,
+                self::LOST_STATUSES,
+                self::OPEN_STATUSES
             );
         }
 
         return new Receipt('cryptomus', $result['uuid'])->detail($result);
+    }
+
+    /**
+     * Ask the gateway about the invoice.
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry(): Inquiry
+    {
+        $result = $this->send(
+            $this->buildUrl(self::VERIFICATION_URL),
+            ['uuid' => $this->requireTransactionId()],
+            InvalidPaymentException::class
+        );
+
+        $status = match ($result['payment_status'] ?? null) {
+            // a refund that failed left the money where it was
+            'paid', 'paid_over', 'refund_fail' => PaymentStatus::SETTLED,
+            'process', 'check', 'confirm_check', 'wrong_amount_waiting' => PaymentStatus::PENDING,
+            'fail', 'cancel' => PaymentStatus::FAILED,
+            'refund_paid' => PaymentStatus::REFUNDED,
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        return new Inquiry('cryptomus', $status)->detail($result);
+    }
+
+    /**
+     * Give the whole payment back, to the wallet in the `refundAddress` detail of the invoice.
+     *
+     * The merchant pays the commission, unless the `refundSubtract` detail is false: then it comes off the refund.
+     *
+     * The gateway only takes the request on, and tells how it went by inquiry(). Its page does not tell what it does
+     * with the same request twice.
+     *
+     * @see https://doc.cryptomus.com/merchant-api/payments/refund
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        $this->requireWholeRefund($amount);
+
+        $uuid = $this->requireTransactionId(InvalidRefundException::class);
+        $address = $this->invoice->getDetail('refundAddress');
+
+        if (!is_string($address) || $address === '') {
+            throw new InvalidRefundException('The "refundAddress" detail, the wallet of the payer, is missing.');
+        }
+
+        $result = $this->send($this->buildUrl(self::REFUND_URL), [
+            'uuid' => $uuid,
+            'address' => $address,
+            'is_subtract' => (bool) ($this->invoice->getDetail('refundSubtract') ?? true),
+        ], InvalidRefundException::class);
+
+        return new Receipt('cryptomus', $uuid)->detail($result);
+    }
+
+    public static function supportsPartialRefunds(): bool
+    {
+        return false;
     }
 
     /**
@@ -160,7 +261,7 @@ class Cryptomus extends Driver
     {
         $body = (string) json_encode($data, JSON_UNESCAPED_UNICODE);
 
-        $response = $this->client->request('POST', $url, [
+        $response = $this->ask('POST', $url, [
             RequestOptions::BODY => $body,
             RequestOptions::HEADERS => [
                 'Accept' => 'application/json',
@@ -168,8 +269,7 @@ class Cryptomus extends Driver
                 'merchant' => $this->settings->merchantId,
                 'sign' => md5(base64_encode($body).$this->settings->apiKey),
             ],
-            RequestOptions::HTTP_ERRORS => false,
-        ]);
+        ], $exception);
 
         $answer = json_decode((string) $response->getBody(), true);
 
@@ -178,7 +278,15 @@ class Cryptomus extends Driver
             || (int) ($answer['state'] ?? 1) !== 0
             || !is_array($answer['result'] ?? null)
         ) {
-            throw new $exception($this->errorMessage($answer), $response->getStatusCode());
+            $message = $this->errorMessage($answer);
+
+            throw $this->failure(
+                $exception,
+                $message,
+                $message,
+                $exception === InvalidRefundException::class ? self::REFUND_REFUSALS : [],
+                status: $response->getStatusCode()
+            );
         }
 
         return $answer['result'];
