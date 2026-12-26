@@ -117,6 +117,17 @@ return [
             'callbackUrl' => 'http://yoursite.com/path/to',
             'description' => 'payment using etebarino',
         ],
+        // The second version of the services of IranDargah, with a token instead of a merchant id
+        'irandargahv2' => [
+            'normalBaseUrl' => 'https://ipg.irandargah.com',
+            'sandboxBaseUrl' => 'https://sandbox.irandargah.com',
+
+            'sandbox' => false, // Set it to true for test environments
+            'token' => '',
+            'callbackUrl' => 'https://yoursite.com/path/to', // Has to be an https address
+            'description' => 'payment using irandargah',
+            'currency' => IranCurrency::RIAL,
+        ],
         'irandargah' => [
             'normalBaseUrl' => 'https://dargaah.com',
             'sandboxBaseUrl' => 'https://dargaah.com/sandbox',
@@ -521,6 +532,7 @@ return [
         'skrill' => [
             'apiPaymentUrl' => 'https://pay.skrill.com',
             'apiQueryUrl' => 'https://www.skrill.com/app/query.pl',
+            'apiRefundUrl' => 'https://www.skrill.com/app/refund.pl',
             'merchantEmail' => '', // The email address of your Skrill merchant account
             // The API/MQI password: enable the MQI and allow the IP of your server in Settings > Developer Settings
             'mqiPassword' => '',
@@ -568,6 +580,7 @@ return [
         'digipay' => \Shetabit\Multipay\Drivers\Digipay\Digipay::class,
         'etebarino' => \Shetabit\Multipay\Drivers\Etebarino\Etebarino::class,
         'irandargah' => \Shetabit\Multipay\Drivers\IranDargah\IranDargah::class,
+        'irandargahv2' => \Shetabit\Multipay\Drivers\IranDargah\IranDargahV2::class,
         'irankish' => \Shetabit\Multipay\Drivers\Irankish\Irankish::class,
         'jibit' => \Shetabit\Multipay\Drivers\Jibit\Jibit::class,
         'nextpay' => \Shetabit\Multipay\Drivers\Nextpay\Nextpay::class,

@@ -6,15 +6,40 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * IranDargah, with the first version of its services: its current document only has the second one, see IranDargahV2.
+ * The meaning of the codes is the one of that document, version 2.5.4, read on 2026-12-26.
+ *
+ * @see https://docs.irandargah.com/
+ */
 class IranDargah extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The code of an amount the gateway does not take.
+     */
+    private const array PURCHASE_REFUSALS = [-10];
+
+    /**
+     * The codes of a payment that is not known, or that went back to the payer.
+     */
+    private const array PAYMENT_REFUSALS = [404, -11, -12, -20, -30];
+
+    /**
+     * The codes of a payment that is still at the bank, and of a gateway that does not know.
+     */
+    private const array UNCLEAR_CODES = [201, -23, -31];
 
     public const string PURCHASE_URL = '/payment';
     public const string PAYMENT_URL = '/ird/startpay/';
@@ -67,19 +92,22 @@ class IranDargah extends Driver
             'description' => $this->extractDetails('description'),
         ];
 
-        $response = $this->client->request(
+        $body = $this->fields($this->ask(
             'POST',
             $this->getPurchaseUrl(),
-            [
-                'form_params' => $data,
-                'http_errors' => false,
-            ]
-        );
+            ['form_params' => $data],
+            PurchaseFailedException::class
+        ));
+        $status = $this->statusOf($body);
 
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        if ($body['status'] != 200) {
-            throw new PurchaseFailedException($this->translateStatus($body['status']), $body['status']);
+        if ($status !== 200 || empty($body['authority'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $this->translateStatus($status),
+                $status,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
         $this->invoice->transactionId($body['authority']);
@@ -109,7 +137,9 @@ class IranDargah extends Driver
         $paymentCode = $this->getRequest()->input('code');
 
         if ($paymentCode != 100) {
-            throw new InvalidPaymentException($this->translateStatus($paymentCode), $paymentCode);
+            $paymentCode = is_numeric($paymentCode) ? (int) $paymentCode : null;
+
+            throw new InvalidPaymentException($this->translateStatus($paymentCode), (int) $paymentCode);
         }
 
         $data = [
@@ -119,36 +149,61 @@ class IranDargah extends Driver
             'orderId' => $this->getRequest()->input('orderId'),
         ];
 
-        $response = $this->client->request(
+        $body = $this->fields($this->ask(
             'POST',
             $this->getVerificationUrl(),
-            [
-                'json' => $data,
-                'headers' => [
-                    'Content-Type' => 'application/json',
-                ],
-                'http_errors' => false,
-            ]
-        );
+            ['json' => $data],
+            InvalidPaymentException::class
+        ));
+        $status = $this->statusOf($body);
 
-        $body = json_decode($response->getBody()->getContents(), true);
+        if ($status === 101) {
+            $exception = new PreviouslyVerifiedException($this->translateStatus($status), $status);
 
-        if ($body['status'] != 100) {
-            throw new InvalidPaymentException($this->translateStatus($body['status']), $body['status']);
+            throw empty($body['refId']) ? $exception : $exception->withReceipt($this->receiptOf($body));
         }
 
-        $refId = $body['refId'];
-        $receipt =  $this->createReceipt($refId);
+        if ($status !== 100 || empty($body['refId'])) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatus($status),
+                $status,
+                self::PAYMENT_REFUSALS,
+                // a success without its reference id is no clear one
+                [...self::UNCLEAR_CODES, 100]
+            );
+        }
 
-        $receipt->detail([
-            'message' => $body['message'],
-            'status' => $body['status'],
-            'refId' => $refId,
-            'orderId' => $body['orderId'],
-            'cardNumber' => $body['cardNumber'],
-        ]);
+        return $this->receiptOf($body);
+    }
 
-        return $receipt;
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    private function statusOf(array $body): int|null
+    {
+        return is_numeric($body['status'] ?? null) ? (int) $body['status'] : null;
+    }
+
+    /**
+     * The receipt of a verified payment. The gateway compares its amount itself, and does not tell it.
+     *
+     * @param array<array-key, mixed> $body
+     */
+    private function receiptOf(array $body): Receipt
+    {
+        return $this->createReceipt($body['refId'])
+            ->detail([
+                'message' => $body['message'] ?? null,
+                'status' => $body['status'],
+                'refId' => $body['refId'],
+                'orderId' => $body['orderId'] ?? null,
+                'cardNumber' => $body['cardNumber'] ?? null,
+            ])
+            ->withFacts(PaymentFacts::read(
+                referenceNumber: $body['refId'],
+                cardNumber: $body['cardNumber'] ?? null,
+            ));
     }
 
     /**
@@ -243,6 +298,6 @@ class IranDargah extends Driver
 
         $unknownError = 'خطای ناشناخته رخ داده است. در صورت کسر مبلغ از حساب حداکثر پس از 72 ساعت به حسابتان برمیگردد';
 
-        return array_key_exists($status, $translations) ? $translations[$status] : $unknownError;
+        return $translations[(string) $status] ?? $unknownError;
     }
 }
