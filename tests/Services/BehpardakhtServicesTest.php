@@ -150,6 +150,57 @@ class BehpardakhtServicesTest extends ServiceTestCase
         $this->assertSame(['Verify', 'Settle'], $this->calls());
     }
 
+    #[DataProvider('repeatedVerifications')]
+    public function testAPaymentThatWasAcceptedBeforeIsNeverGivenBack(array $codes, string $class, array $calls): void
+    {
+        $payment = $this->payment($codes)->transactionId('ref-1')->detail('SaleOrderId', '55');
+
+        try {
+            $payment->verify();
+            $this->fail('The verification did not fail.');
+        } catch (PreviouslyVerifiedException|SettlementFailedException $exception) {
+            $this->assertInstanceOf($class, $exception);
+            $this->assertSame('5142510', $exception->getReceipt()?->getReferenceId());
+        }
+
+        $this->assertSame($calls, $this->calls());
+    }
+
+    public static function repeatedVerifications(): array
+    {
+        $both = ['Verify', 'Settle'];
+
+        return [
+            'settled before' => [['45'], PreviouslyVerifiedException::class, ['Verify']],
+            'settled now' => [['43', '0'], PreviouslyVerifiedException::class, $both],
+            'not settled' => [['43', '61'], SettlementFailedException::class, $both],
+            'another server' => [['43', '421'], SettlementFailedException::class, $both],
+        ];
+    }
+
+    public function testAReceiptTellsWhetherItIsOfTheOrder(): void
+    {
+        $payment = $this->payment(['0', '0'])->transactionId('ref-1');
+        $this->assertFalse($payment->verify()->getDetail('orderChecked'));
+
+        $payment = $this->payment(['0', '0'])->transactionId('ref-1')->detail('SaleOrderId', '55');
+        $this->assertTrue($payment->verify()->getDetail('orderChecked'));
+
+        // it may be the payment of another order, so there is no receipt to take for this one
+        $payment = $this->payment(['43', '45'])->transactionId('ref-1');
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
+    public function testVerifyNeedsTheReferenceOfThePayment(): void
+    {
+        $payment = $this->payment([], [], array_diff_key(self::CALLBACK, ['SaleReferenceId' => '']));
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+        $this->assertSame([], $this->sent);
+    }
+
     #[DataProvider('failedVerifications')]
     public function testVerifySortsTheCodesOfTheGateway(array $codes, string $kind, array $calls): void
     {

@@ -159,7 +159,9 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
      *
      * The gateway answers without an amount or an order id, so the callback has to be about the order of this invoice:
      * give the invoice its `SaleOrderId` detail of the purchase, or the uuid it was purchased with and the
-     * `checkOrderId` setting.
+     * `checkOrderId` setting. Without them `orderChecked` is false in the details of the receipt: compare its
+     * `SaleOrderId` with the one of the order yourself then, or a payer can use the payment of a cheap order for an
+     * expensive one.
      *
      * @throws InvalidPaymentException
      * @throws \SoapFault
@@ -174,7 +176,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
             throw new InvalidPaymentException($this->translateStatus($resCode), (int) $resCode);
         }
 
-        $this->requireOwnCallback();
+        $isOrderChecked = $this->requireOwnCallback();
+        $this->requireCallbackField('SaleReferenceId');
 
         $data = $this->prepareVerificationData();
 
@@ -185,6 +188,7 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
             'CardHolderPan' => $request->input('CardHolderPan'),
             'CardHolderInfo' => $request->input('CardHolderInfo'),
             'SaleReferenceId' => $request->input('SaleReferenceId'),
+            'orderChecked' => $isOrderChecked,
         ]);
         $receipt->withFacts(PaymentFacts::read(
             referenceNumber: $data['saleReferenceId'],
@@ -195,18 +199,23 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
 
         // step1: verify request
         [$code] = $this->call(self::VERIFICATION_URL, 'bpVerifyRequest', $data);
+        $isRepeated = in_array($code, [self::ALREADY_VERIFIED, self::ALREADY_SETTLED], true);
 
-        if ($code !== self::SUCCESS && $code !== self::ALREADY_VERIFIED) {
+        if ($code !== self::SUCCESS && !$isRepeated) {
             $this->notVerified($code, $data);
         }
 
         // step2: settle request, of a payment that was verified before too: its settlement may have been lost
-        if ($this->settings->autoSettle ?? true) {
-            $this->settleVerified($receipt, $data);
+        if ($code !== self::ALREADY_SETTLED && ($this->settings->autoSettle ?? true)) {
+            // the order of a payment that was accepted before may be delivered, so it is never given back here
+            $this->settleVerified($receipt, $data, !$isRepeated);
         }
 
-        if ($code === self::ALREADY_VERIFIED) {
-            throw new PreviouslyVerifiedException($this->translateStatus($code), (int) $code)->withReceipt($receipt);
+        if ($isRepeated) {
+            $exception = new PreviouslyVerifiedException($this->translateStatus($code), (int) $code);
+
+            // it may be the payment of another order
+            throw $isOrderChecked ? $exception->withReceipt($receipt) : $exception;
         }
 
         return $receipt;
@@ -371,9 +380,11 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
     /**
      * Refuse a callback about another purchase than the one of the invoice, as section 2.4 of the guide asks.
      *
+     * @return bool whether the order id of the invoice is known, so that the callback is about it
+     *
      * @throws InvalidPaymentException
      */
-    private function requireOwnCallback(): void
+    private function requireOwnCallback(): bool
     {
         $transactionId = (string) $this->invoice->getTransactionId();
         $orderId = $this->invoice->getDetail('SaleOrderId');
@@ -389,6 +400,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
                 throw new InvalidPaymentException('اطلاعات بازگشتی از درگاه با اطلاعات پرداخت مطابقت ندارد.');
             }
         }
+
+        return (string) $orderId !== '';
     }
 
     /**
@@ -415,9 +428,11 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
      *
      * When the gateway clearly does not settle it, the money goes back, unless the `reverseUnsettled` setting is off.
      *
+     * @param bool $isReversible whether the money may go back at all
+     *
      * @throws InvalidPaymentException
      */
-    private function settleVerified(Receipt $receipt, array $data): void
+    private function settleVerified(Receipt $receipt, array $data, bool $isReversible): void
     {
         try {
             [$code] = $this->call(self::VERIFICATION_URL, 'bpSettleRequest', $data);
@@ -431,7 +446,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
 
         $message = $this->translateStatus($code);
         $isGone = $code === self::REVERSED || (
-            !in_array($code, self::UNCLEAR_CODES, true)
+            $isReversible
+            && !in_array($code, self::UNCLEAR_CODES, true)
             && ($this->settings->reverseUnsettled ?? true)
             && $this->tryToReverse($data)
         );
