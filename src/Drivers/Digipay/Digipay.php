@@ -16,14 +16,42 @@ use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
+/**
+ * Digipay, with the services of its UPG page (no version or date), read on 2026-12-26.
+ *
+ * @see https://www.mydigipay.com/developers/docs/upg/
+ */
 class Digipay extends Driver implements Settleable, Refundable
 {
     use HasIranCurrency;
+    use SortsAnswers;
 
+    /**
+     * The results of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [1054, 1103, 9008, 9030, 9031];
+
+    /**
+     * The results of a payment that is not known, that was not made, or that the gateway gave back since it was not
+     * verified within 3 minutes. A payment that was verified before gets its first answer again.
+     */
+    private const array PAYMENT_REFUSALS = [1121, 9000, 9003, 9007, 9009];
+
+    /**
+     * The results of a refund that is not done. 6024 is not one of them: there is another refund with the same id.
+     */
+    private const array REFUND_REFUSALS = [1054, 1121, 6312, 6313, 9022, 9035, 9036, 10205];
+
+    /**
+     * The results of a gateway that has no connection, or that does not know either.
+     */
+    private const array UNCLEAR_RESULTS = [9004, 9006, 9011];
     const VERSION = '2022-02-02';
     const OAUTH_URL = '/digipay/api/oauth/token';
     const PURCHASE_URL = '/digipay/api/tickets/business';
@@ -56,7 +84,7 @@ class Digipay extends Driver implements Settleable, Refundable
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -75,10 +103,11 @@ class Digipay extends Driver implements Settleable, Refundable
         /**
          * @see https://docs.mydigipay.com/upg.html#_request_fields_2
          */
+        $providerId = $this->invoice->getDetail('providerId') ?? $this->invoice->getUuid();
         $data = [
             'amount' => $this->convertAmountToRial($this->invoice->getAmount()),
             'cellNumber' => $phone,
-            'providerId' => $this->invoice->getDetail('providerId') ?? $this->invoice->getUuid(),
+            'providerId' => $providerId,
             'callbackUrl' => $this->settings->callbackUrl,
         ];
 
@@ -126,9 +155,21 @@ class Digipay extends Driver implements Settleable, Refundable
         if ($response->getStatusCode() !== 200) {
             // error has happened
             $message = $body['result']['message'] ?? 'خطا در هنگام درخواست برای پرداخت رخ داده است.';
-            throw new PurchaseFailedException($message);
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $message,
+                $this->resultOf($body),
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_RESULTS
+            );
         }
 
+        if (empty($body['ticket']) || empty($body['redirectUrl'])) {
+            throw new PurchaseFailedException('خطا در هنگام درخواست برای پرداخت رخ داده است.');
+        }
+
+        // verify() has to ask for the payment of this purchase, and not for the one the callback names
+        $this->invoice->detail('providerId', $providerId);
         $this->invoice->transactionId($body['ticket']);
         $this->setPaymentUrl($body['redirectUrl']);
 
@@ -142,6 +183,11 @@ class Digipay extends Driver implements Settleable, Refundable
     }
 
     /**
+     * Verify payment, which the gateway accepts within 3 minutes of it.
+     *
+     * The gateway gives a payment that was verified before its first answer again, so keep the `providerId` detail of
+     * the purchase with the invoice: without it the one of the callback is taken, which may be of another payment.
+     *
      * @see https://www.mydigipay.com/developers/docs/upg/#verify
      *
      * @throws InvalidPaymentException
@@ -188,15 +234,33 @@ class Digipay extends Driver implements Settleable, Refundable
 
         if ($response->getStatusCode() !== 200 || ($body['result']['status'] ?? 0) != 0) {
             $message = $body['result']['message'] ?? 'تراکنش تایید نشد';
-            throw new InvalidPaymentException($message, (int) $response->getStatusCode());
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $message,
+                $this->resultOf($body),
+                self::PAYMENT_REFUSALS,
+                self::UNCLEAR_RESULTS,
+                $response->getStatusCode()
+            );
         }
+
+        $body = is_array($body) ? $body : [];
+        $finalizedAt = $body['finalizeDate'] ?? null;
+        $receipt = new Receipt('digipay', $body['trackingCode'] ?? $tracingId ?? '')
+            ->detail($body)
+            ->withFacts(PaymentFacts::read(
+                amount: $body['amount'] ?? null,
+                referenceNumber: $body['rrn'] ?? null,
+                cardNumber: $body['maskedPan'] ?? null,
+                cardHash: $body['hashedPan'] ?? null,
+                // epoch milliseconds
+                paidAt: is_numeric($finalizedAt) ? intdiv((int) $finalizedAt, 1000) : null,
+            ));
 
         // the verified payment has to be of the amount of the invoice
-        if (!$this->isAmount($body['amount'] ?? null, $amount)) {
-            throw new InvalidPaymentException('مبلغ تراکنش تاییدشده با مبلغ فاکتور مطابقت ندارد');
-        }
+        $this->requireExactAmount($receipt, 'مبلغ تراکنش تاییدشده با مبلغ فاکتور مطابقت ندارد');
 
-        return new Receipt('digipay', $body['trackingCode'])->detail($body);
+        return $receipt;
     }
 
     /**
@@ -214,7 +278,9 @@ class Digipay extends Driver implements Settleable, Refundable
                     $this->settings->apiPaymentUrl.self::OAUTH_URL,
                     [
                         RequestOptions::HEADERS => [
-                            'Authorization' => 'Basic '.base64_encode("{$this->settings->client_id}:{$this->settings->client_secret}"),
+                            'Authorization' => 'Basic '.base64_encode(
+                                "{$this->settings->client_id}:{$this->settings->client_secret}"
+                            ),
                         ],
                         RequestOptions::MULTIPART => [
                             [
@@ -245,6 +311,10 @@ class Digipay extends Driver implements Settleable, Refundable
         }
 
         $body = json_decode($response->getBody()->getContents(), true);
+
+        if (!is_string($body['access_token'] ?? null) || $body['access_token'] === '') {
+            throw new $exception('خطا در هنگام احراز هویت.');
+        }
 
         return $body['access_token'];
     }
@@ -315,12 +385,24 @@ class Digipay extends Driver implements Settleable, Refundable
     /**
      * Give the whole payment back with a reverse of the purchase, or the given amount with a refund request.
      *
+     * The page of the gateway does not have the reverse any more. With the `reverseWholeRefund` setting off a whole
+     * refund is a refund request for the amount of the invoice too.
+     *
+     * A refund request needs its own id: the `refundKey` detail, or the `providerId` one without it. The gateway takes
+     * the same id with the same data only once, so asking again after an unclear answer does not give the money back
+     * twice. An accepted request is not done yet. Its `type` is not always the one of the ticket: tell another one with
+     * the `refundType` detail.
+     *
      * @throws InvalidRefundException
      */
     public function refund(int|float|null $amount = null): ReceiptInterface
     {
         if ($amount === null) {
-            return $this->reversePurchase();
+            if ($this->settings->reverseWholeRefund ?? true) {
+                return $this->reversePurchase();
+            }
+
+            $amount = $this->invoice->getAmount();
         }
 
         if ($amount <= 0) {
@@ -330,11 +412,12 @@ class Digipay extends Driver implements Settleable, Refundable
         $saleTrackingCode = $this->requireReferenceId(InvalidRefundException::class);
 
         $answer = $this->call(self::REFUNDS_REQUEST, [
-            'providerId' => $this->invoice->getDetail('providerId')
+            'providerId' => $this->invoice->getDetail('refundKey')
+                ?? $this->invoice->getDetail('providerId')
                 ?? throw new InvalidRefundException('"providerId" is required for this method.'),
             'amount' => $this->convertAmountToRial($amount),
             'saleTrackingCode' => $saleTrackingCode,
-        ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class);
+        ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class, $this->refundType());
 
         return new Receipt('digipay', $saleTrackingCode)->detail($answer);
     }
@@ -408,9 +491,10 @@ class Digipay extends Driver implements Settleable, Refundable
         string $path,
         array $data,
         string $failureMessage,
-        string $exception = InvalidPaymentException::class
+        string $exception = InvalidPaymentException::class,
+        int|string|null $type = null
     ): array {
-        $type = $this->ticketType($exception);
+        $type ??= $this->ticketType($exception);
 
         try {
             $response = $this->client->request('POST', $this->settings->apiPaymentUrl.$path, [
@@ -430,10 +514,37 @@ class Digipay extends Driver implements Settleable, Refundable
 
         if ($response->getStatusCode() !== 200 || ($body['result']['status'] ?? 0) != 0) {
             $message = $body['result']['message'] ?? $failureMessage;
-            throw new $exception($message, $response->getStatusCode());
+            throw $this->failure(
+                $exception,
+                $message,
+                $this->resultOf($body),
+                $exception === InvalidRefundException::class ? self::REFUND_REFUSALS : [],
+                self::UNCLEAR_RESULTS,
+                $response->getStatusCode()
+            );
         }
 
         return is_array($body) ? $body : [];
+    }
+
+    /**
+     * The result in the body of an answer, or null when it has none.
+     */
+    private function resultOf(mixed $body): int|string|null
+    {
+        $result = $body['result']['status'] ?? null;
+
+        return is_int($result) || is_string($result) ? $result : null;
+    }
+
+    /**
+     * The type of a refund request, or null for the one of the ticket.
+     */
+    private function refundType(): int|string|null
+    {
+        $type = $this->invoice->getDetail('refundType');
+
+        return is_int($type) || is_string($type) ? $type : null;
     }
 
     /**
@@ -458,7 +569,6 @@ class Digipay extends Driver implements Settleable, Refundable
     {
         return is_numeric($reported) && $reported == $amount;
     }
-
 
     private function setPaymentUrl(string $paymentUrl): void
     {
