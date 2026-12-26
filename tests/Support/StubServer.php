@@ -128,12 +128,14 @@ final class StubServer
             __DIR__.'/stub-router.php',
         ];
 
+        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+
         $this->process = proc_open(
             $command,
-            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            [1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
             $pipes,
             null,
-            ['MULTIPAY_STUB_STATE' => $this->stateDirectory]
+            ['MULTIPAY_STUB_STATE' => $this->stateDirectory] + getenv()
         );
 
         if (!is_resource($this->process)) {
