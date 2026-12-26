@@ -137,13 +137,15 @@ is, and which branch you want:
 ```json
 {
     "repositories": [
-        { "type": "vcs", "url": "https://github.com/DiarTech/multipay" }
+        { "type": "vcs", "url": "https://github.com/DiarTech/multipay", "no-api": true }
     ],
     "require": {
         "shetabit/multipay": "dev-diartech as 4.3.0"
     }
 }
 ```
+
+`no-api` lets Composer read it over git, so that it does not run into the limit of the GitHub API without a token.
 
 What it adds is on top of the [CHANGELOG](CHANGELOG.md), and [the gateways and their documents](docs/gateways.md) tells
 what every driver follows.
