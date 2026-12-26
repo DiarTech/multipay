@@ -27,7 +27,7 @@ class Xendit extends Driver implements Inquirable
         $this->invoice($invoice);
         $this->settings = (object) $settings;
 
-        $this->client = new Client([
+        $this->client = $this->newHttpClient([
             'base_uri' => $this->settings->apiUrl ?? 'https://api.xendit.co/',
             'headers' => [
                 'Authorization' => 'Basic ' . base64_encode($this->settings->secretKey . ':'),

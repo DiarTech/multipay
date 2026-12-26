@@ -46,7 +46,7 @@ class Parspal extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
         if (!is_dir((string) $this->settings->cachePath)) {
             mkdir((string) $this->settings->cachePath, 0755, true);
         }

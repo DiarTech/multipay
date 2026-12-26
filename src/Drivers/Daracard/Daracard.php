@@ -8,6 +8,7 @@ use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Http\Answer;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
@@ -30,6 +31,10 @@ class Daracard extends Driver
 
         if (!isset($result['status_code']) || $result['status_code'] != 200) {
             $this->purchaseFailed($result['content']);
+        }
+
+        if (!Answer::isToken($result['content']) && !Answer::hasMeaning($result['content'])) {
+            throw new PurchaseFailedException('The gateway gave no token for the payment.');
         }
 
         $this->invoice->transactionId($result['content']);
@@ -68,7 +73,7 @@ class Daracard extends Driver
 
     protected function callApi(string $method, string $url, array $data = []): array
     {
-        $client = new Client();
+        $client = $this->newHttpClient();
 
         $response = $client->request($method, $url, [
             'json' => $data,

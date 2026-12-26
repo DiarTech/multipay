@@ -37,7 +37,7 @@ class Skrill extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -80,7 +80,10 @@ class Skrill extends Driver
 
         $sessionId = trim((string) $response->getBody());
 
-        if ($response->getStatusCode() !== 200 || preg_match('/^[A-Za-z0-9]{1,32}$/', $sessionId) !== 1) {
+        if ($response->getStatusCode() !== 200
+            || $sessionId === 'null'
+            || preg_match('/^[A-Za-z0-9]{1,32}$/', $sessionId) !== 1
+        ) {
             throw new PurchaseFailedException(
                 'The gateway did not prepare a payment session.',
                 $response->getStatusCode()

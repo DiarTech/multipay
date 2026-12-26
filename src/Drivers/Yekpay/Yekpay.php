@@ -9,7 +9,6 @@ use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
-use SoapClient;
 use stdClass;
 
 class Yekpay extends Driver
@@ -50,7 +49,7 @@ class Yekpay extends Driver
      */
     public function purchase(): string|int|null
     {
-        $client = new SoapClient($this->buildUrl(self::PURCHASE_URL), ['trace' => true]);
+        $client = $this->newSoapClient($this->buildUrl(self::PURCHASE_URL), ['trace' => true]);
 
         $data = new stdClass();
 
@@ -113,7 +112,7 @@ class Yekpay extends Driver
     public function verify() : ReceiptInterface
     {
         $options = ['trace' => true];
-        $client = new SoapClient($this->buildUrl(self::VERIFICATION_URL), $options);
+        $client = $this->newSoapClient($this->buildUrl(self::VERIFICATION_URL), $options);
 
         $data = new stdClass();
 

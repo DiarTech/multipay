@@ -10,7 +10,6 @@ use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
-use SoapClient;
 
 class Parsian extends Driver
 {
@@ -42,7 +41,7 @@ class Parsian extends Driver
      */
     public function purchase(): string|int|null
     {
-        $soap = new SoapClient($this->buildUrl(self::PURCHASE_URL));
+        $soap = $this->newSoapClient($this->buildUrl(self::PURCHASE_URL));
         $response = $soap->SalePaymentRequest(
             ['requestData' => $this->preparePurchaseData()]
         );
@@ -102,7 +101,7 @@ class Parsian extends Driver
         }
 
         $data = $this->prepareVerificationData();
-        $soap = new SoapClient($this->buildUrl(self::VERIFICATION_URL));
+        $soap = $this->newSoapClient($this->buildUrl(self::VERIFICATION_URL));
 
         $response = $soap->ConfirmPayment(['requestData' => $data]);
         if (empty($response->ConfirmPaymentResult)) {

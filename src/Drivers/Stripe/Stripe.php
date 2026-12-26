@@ -22,7 +22,7 @@ class Stripe extends Driver
         $this->invoice($invoice);
         $this->settings = (object) $settings;
 
-        $this->client = new Client([
+        $this->client = $this->newHttpClient([
             'base_uri' => 'https://api.stripe.com/v1/',
             'auth' => [$this->settings->secret, ''],
         ]);

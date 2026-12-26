@@ -31,7 +31,7 @@ class Payfa extends Driver
     {
         $this->invoice($invoice); // Set the invoice.
         $this->settings = (object)$settings; // Set settings.
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -73,7 +73,11 @@ class Payfa extends Driver
 
 
         if ($response->getStatusCode() !== 200) {
-            throw new PurchaseFailedException($body['title']);
+            throw new PurchaseFailedException($body['title'] ?? 'خطا در درخواست پرداخت', $response->getStatusCode());
+        }
+
+        if (empty($body['paymentId'])) {
+            throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
         }
 
         $this->invoice->transactionId($body['paymentId']);
@@ -119,7 +123,7 @@ class Payfa extends Driver
         $body = json_decode($response->getBody()->getContents(), true);
 
         if ($response->getStatusCode() !== 200) {
-            $this->notVerified($body['message'], $response->getStatusCode());
+            $this->notVerified($body['message'] ?? 'تراکنش تایید نشد.', $response->getStatusCode());
         }
 
         return $this->createReceipt($body['transactionId']);

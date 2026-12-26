@@ -30,8 +30,8 @@ class Minipay extends Driver
     public function __construct(Invoice $invoice, array|object $settings)
     {
         $this->invoice($invoice);
-        $this->client = new Client();
         $this->settings = (object)$settings;
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -78,6 +78,10 @@ class Minipay extends Driver
         if ($response->getStatusCode() !== 200) {
             $message = $result['messages'][0]['text'] ?? 'خطا در هنگام درخواست برای پرداخت رخ داده است.';
             throw new PurchaseFailedException($message, $response->getStatusCode());
+        }
+
+        if (empty($result['data']['authority'])) {
+            throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
         }
 
         $this->invoice->transactionId($result['data']['authority']);

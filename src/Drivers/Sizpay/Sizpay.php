@@ -11,7 +11,6 @@ use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
-use SoapClient;
 
 class Sizpay extends Driver
 {
@@ -36,7 +35,7 @@ class Sizpay extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -49,7 +48,7 @@ class Sizpay extends Driver
      */
     public function purchase(): string|int|null
     {
-        $client = new SoapClient($this->buildUrl(self::PURCHASE_URL));
+        $client = $this->newSoapClient($this->buildUrl(self::PURCHASE_URL));
         $response = $client->GetToken2([
             'MerchantID' => $this->settings->merchantId,
             'TerminalID' => $this->settings->terminal,
@@ -121,7 +120,7 @@ class Sizpay extends Driver
             'SignData'    => $this->settings->SignData
         ];
 
-        $client = new SoapClient($this->buildUrl(self::VERIFICATION_URL));
+        $client = $this->newSoapClient($this->buildUrl(self::VERIFICATION_URL));
         $response = $client->Confirm2($data)->Confirm2Result;
         $result = json_decode($response);
 

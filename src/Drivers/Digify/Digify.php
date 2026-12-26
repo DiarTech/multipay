@@ -40,7 +40,7 @@ class Digify extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
 
         $this->baseUrl = rtrim($this->settings->baseUrl, '/');
         $this->apiKey = $this->settings->apiKey;
