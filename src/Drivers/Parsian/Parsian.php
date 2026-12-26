@@ -6,6 +6,8 @@ use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
+use Shetabit\Multipay\Exceptions\UnclearPurchaseException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
@@ -48,7 +50,7 @@ class Parsian extends Driver
 
         // no response from bank
         if (empty($response->SalePaymentRequestResult)) {
-            throw new PurchaseFailedException('bank gateway not response');
+            throw new UnclearPurchaseException('bank gateway not response');
         }
 
         $result = $response->SalePaymentRequestResult;
@@ -105,7 +107,7 @@ class Parsian extends Driver
 
         $response = $soap->ConfirmPayment(['requestData' => $data]);
         if (empty($response->ConfirmPaymentResult)) {
-            throw new InvalidPaymentException('از سمت بانک پاسخی دریافت نشد.');
+            throw new UnclearPaymentException('از سمت بانک پاسخی دریافت نشد.');
         }
         $result = $response->ConfirmPaymentResult;
 

@@ -46,7 +46,7 @@ class Sizpay extends Driver
     /**
      * The codes of a gateway that is out of order or does not know.
      */
-    private const array UNCLEAR_CODES = [1000, 1012, 1013, 1017, 9999];
+    private const array UNCLEAR_CODES = ['', 1000, 1012, 1013, 1017, 9999];
 
     public const string PURCHASE_URL = '/KimiaIPGRouteService.asmx?WSDL';
     public const string PAYMENT_URL = '/Route/Payment';

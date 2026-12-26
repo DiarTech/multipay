@@ -30,7 +30,7 @@ class Yekpay extends Driver
      */
     private const array PURCHASE_REFUSALS = [-4, -5];
 
-    private const array UNCLEAR_CODES = [-100];
+    private const array UNCLEAR_CODES = ['', -100];
     public const string PURCHASE_URL = '/api/payment/server?wsdl';
     public const string PAYMENT_URL = '/api/payment/start/';
     public const string VERIFICATION_URL = '/api/payment/server?wsdl';

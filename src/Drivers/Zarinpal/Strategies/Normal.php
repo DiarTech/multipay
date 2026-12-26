@@ -26,7 +26,7 @@ class Normal extends Driver
      * The codes of a purchase that was not accepted, of https://www.zarinpal.com/docs/ as read on 2026-12-26.
      */
     private const array PURCHASE_REFUSALS = [
-        -9, -10, -11, -12, -13, -14, -15, -16, -17, -18, -19, -30, -31, -32, -33, -34, -35, -39, -40, -41,
+        -9, -10, -11, -13, -14, -15, -16, -17, -18, -19, -30, -31, -32, -33, -34, -35, -39, -40, -41,
     ];
 
     /**
@@ -35,9 +35,9 @@ class Normal extends Driver
     private const array PAYMENT_REFUSALS = [-51, -54, -55];
 
     /**
-     * The codes of a gateway that failed itself, or that does not listen for now.
+     * The codes of a gateway that failed itself, or that does not listen for now after too many tries.
      */
-    private const array PAYMENT_UNCLEAR = [-12, self::UNEXPECTED_ERROR];
+    private const array UNCLEAR_CODES = [-12, self::UNEXPECTED_ERROR];
 
     private const int UNEXPECTED_ERROR = -52;
     /**
@@ -78,7 +78,7 @@ class Normal extends Driver
                 $this->translateStatus($code, self::UNKNOWN_PAYMENT_ERROR),
                 $code,
                 self::PURCHASE_REFUSALS,
-                [self::UNEXPECTED_ERROR]
+                self::UNCLEAR_CODES
             );
         }
 
@@ -122,7 +122,7 @@ class Normal extends Driver
                 $this->translateStatus($errorCode, self::UNKNOWN_PAYMENT_ERROR),
                 $errorCode,
                 self::PAYMENT_REFUSALS,
-                self::PAYMENT_UNCLEAR
+                self::UNCLEAR_CODES
             );
         }
 

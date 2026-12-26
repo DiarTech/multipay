@@ -65,6 +65,7 @@ class Omidpay extends Driver
                     'Accept' => 'application/json',
                     'User-Agent' => '',
                 ],
+                'http_errors' => false,
             ]
         );
 
@@ -77,7 +78,7 @@ class Omidpay extends Driver
         $jsonBody = $response->getBody()->getContents();
         $responseData = json_decode($jsonBody, true);
 
-        $result = $responseData['Result'];
+        $result = $responseData['Result'] ?? '';
         if (!$this->isSucceed($result)) {
             throw new PurchaseFailedException($this->translateStatus($result));
         }
@@ -129,12 +130,13 @@ class Omidpay extends Driver
                     'Accept' => 'application/json',
                     'User-Agent' => '',
                 ],
+                'http_errors' => false,
             ]
         );
 
         $body = json_decode($response->getBody()->getContents());
 
-        $result = $body->Result;
+        $result = $body->Result ?? '';
         if (!$this->isSucceed($result)) {
             throw new InvalidPaymentException($this->translateStatus($result));
         }

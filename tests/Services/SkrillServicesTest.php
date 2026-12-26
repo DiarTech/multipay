@@ -99,7 +99,7 @@ class SkrillServicesTest extends ServiceTestCase
             'denied' => [['<response><error><error_msg>REFUND_DENIED</error_msg></error></response>'], self::REFUSED],
             'no balance' => [[self::PREPARED, $failed('BALANCE_NOT_ENOUGH')], self::REFUSED],
             // the gateway gives it for a payment that was refunded before, too
-            'generic' => [[self::PREPARED, $failed('GENERIC_ERROR')], self::PLAIN],
+            'generic' => [[self::PREPARED, '<?xml version="1.0"?>'.$failed('GENERIC_ERROR')], self::PLAIN],
             'broken' => [[self::PREPARED, '<response><status>'], self::UNCLEAR],
             'a page' => [[self::PREPARED, '<!DOCTYPE html><p>sorry<br>'], self::UNCLEAR],
         ];

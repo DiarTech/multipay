@@ -8,6 +8,8 @@ use Shetabit\Multipay\Drivers\Zarinpal\InteractsWithZarinpal;
 use Shetabit\Multipay\Drivers\Zarinpal\Zarinpal;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
+use Shetabit\Multipay\Exceptions\UnclearPurchaseException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
@@ -52,7 +54,9 @@ class Zaringate extends Driver
 
         $status = $result->Status ?? null;
         if ($status != 100 || empty($result->Authority)) {
-            throw new PurchaseFailedException(
+            $class = $status === null ? UnclearPurchaseException::class : PurchaseFailedException::class;
+
+            throw new $class(
                 $this->translateStatus($status, self::UNKNOWN_PAYMENT_ERROR),
                 (int) $status
             );
@@ -91,7 +95,9 @@ class Zaringate extends Driver
 
         $status = $result->Status ?? null;
         if ($status != 100 || empty($result->RefID)) {
-            throw new InvalidPaymentException(
+            $class = $status === null ? UnclearPaymentException::class : InvalidPaymentException::class;
+
+            throw new $class(
                 $this->translateStatus($status, self::UNKNOWN_PAYMENT_ERROR),
                 (int) $status
             );
