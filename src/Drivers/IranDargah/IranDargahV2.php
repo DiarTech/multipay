@@ -41,6 +41,11 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     private const string SUCCESS = '200';
 
     /**
+     * The codes of a purchase that was made: the test environment has its own one.
+     */
+    private const array PURCHASED_CODES = [self::SUCCESS, '100'];
+
+    /**
      * The codes of a callback whose payer paid: before its verification, or after an automatic one.
      */
     private const array PAID_CODES = ['201', '100'];
@@ -63,6 +68,11 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     private const array UNCLEAR_CODES = [-23, -31, -54, 452, 995, 996, 997, 998, 999];
 
     /**
+     * The http status of a request that is not done yet.
+     */
+    private const int ACCEPTED = 202;
+
+    /**
      * HTTP Client.
      */
     protected Client $client;
@@ -81,6 +91,9 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     /**
      * Purchase Invoice.
      *
+     * Every purchase has its own idempotency key, since the gateway takes the one of a failed purchase no more. Set a
+     * `purchaseKey` detail to get the first answer again instead, when a purchase without an answer is repeated.
+     *
      * @throws PurchaseFailedException
      */
     public function purchase(): string|int|null
@@ -94,12 +107,15 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
             'mobile' => $this->invoice->getDetail('mobile'),
             'card_number' => $this->invoice->getDetail('cardNumber'),
             'description' => $this->invoice->getDetail('description') ?? $this->settings->description ?? null,
-        ], 'purchase-'.$orderId);
+        ], $this->keyOf('purchase', $this->invoice->getDetail('purchaseKey')));
 
         $body = $this->fields($response);
         $authority = $this->dataOf($body, 'transaction')['authority'] ?? null;
 
-        if ($this->codeOf($body) !== self::SUCCESS || empty($authority)) {
+        if (($body['success'] ?? null) !== true
+            || !in_array($this->codeOf($body), self::PURCHASED_CODES, true)
+            || empty($authority)
+        ) {
             throw $this->failed(PurchaseFailedException::class, $body, self::PURCHASE_REFUSALS);
         }
 
@@ -210,16 +226,24 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
      * Give the payment, or a part of it, back.
      *
      * Set a `refundKey` detail, an own id for each refund, before you repeat one without a clear answer: the gateway
-     * takes the same id only once. The `refundDescription` detail is the reason it asks for.
+     * takes the same id only once within 24 hours. A refund that failed needs another one. The `refundDescription` detail
+     * is the reason it asks for.
      *
-     * The bank can leave the refund open: `pending` in the details of the receipt is true then.
+     * The bank can leave the refund open: that is no clear answer, so it fails with an UnclearRefundException.
      *
      * @throws InvalidRefundException
      */
     public function refund(int|float|null $amount = null): ReceiptInterface
     {
         $authority = $this->requireTransactionId(InvalidRefundException::class);
-        $key = (string) ($this->invoice->getDetail('refundKey') ?? bin2hex(random_bytes(16)));
+        $key = $this->invoice->getDetail('refundKey') ?? bin2hex(random_bytes(16));
+
+        if (!is_scalar($key) || (string) $key === '') {
+            throw new InvalidRefundException('The "refundKey" of the refund is no text.');
+        }
+
+        // the same key for the refunds of two payments has to stay two refunds
+        $key = $authority.'|'.$key;
         $data = [
             'authority' => $authority,
             'reason' => $this->invoice->getDetail('refundDescription') ?? 'بازگشت وجه به درخواست پذیرنده',
@@ -229,7 +253,13 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
             $data['amount'] = (int) round((float) $this->convertAmountToRial($amount));
         }
 
-        $body = $this->fields($this->send('POST', self::REFUND_URL, InvalidRefundException::class, $data, $key));
+        $body = $this->fields($this->send(
+            'POST',
+            self::REFUND_URL,
+            InvalidRefundException::class,
+            $data,
+            $this->keyOf('refund', $key)
+        ));
         $refund = $this->dataOf($body, 'refund');
         $refundId = $refund['refund_id'] ?? null;
 
@@ -238,21 +268,19 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
         }
 
         // the first request only makes the refund, and this one sends it to the bank
-        $response = $this->send(
+        $body = $this->fields($this->send(
             'POST',
             self::REFUND_URL.'/'.(int) $refundId.'/process',
             InvalidRefundException::class,
-            key: 'process-'.$key
-        );
-        $body = $this->fields($response);
-        $isPending = $response->getStatusCode() === 202;
+            key: $this->keyOf('process', $key)
+        ));
 
-        if (!$isPending && ($body['success'] ?? null) !== true) {
+        if (($body['success'] ?? null) !== true) {
             throw $this->failed(InvalidRefundException::class, $body, []);
         }
 
         return $this->createReceipt($this->invoice->getReferenceId() ?? $authority)
-            ->detail([...$refund, ...$this->dataOf($body, 'refund'), 'pending' => $isPending]);
+            ->detail([...$refund, ...$this->dataOf($body, 'refund')]);
     }
 
     public static function supportsPartialRefunds(): bool
@@ -286,10 +314,35 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
         $headers = ['Accept' => 'application/json', 'Authorization' => 'Bearer '.$this->settings->token];
         $data = array_filter($data, static fn (mixed $value): bool => $value !== null && $value !== '');
 
-        return $this->ask($method, $this->buildUrl($path), [
+        $response = $this->ask($method, $this->buildUrl($path), [
             'headers' => $key === null ? $headers : $headers + ['Idempotency-Key' => $key],
             ...($data === [] ? [] : ['json' => $data]),
         ], $exception);
+
+        // the gateway is still at it, or its bank left the result open
+        if ($response->getStatusCode() === self::ACCEPTED) {
+            $message = $this->fields($response)['message'] ?? null;
+
+            throw $this->failure(
+                $exception,
+                is_string($message) && $message !== '' ? $message : 'نتیجه‌ی درخواست هنوز مشخص نیست.',
+                self::ACCEPTED,
+                [],
+                [self::ACCEPTED]
+            );
+        }
+
+        return $response;
+    }
+
+    /**
+     * The idempotency key of a request: 16 to 64 letters, digits, underscores and hyphens, whatever the given id is.
+     */
+    private function keyOf(string $request, mixed $id): string
+    {
+        $id = is_scalar($id) && (string) $id !== '' ? (string) $id : bin2hex(random_bytes(16));
+
+        return $request.'-'.substr(hash('sha256', $id), 0, 48);
     }
 
     /**

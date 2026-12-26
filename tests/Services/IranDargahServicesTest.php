@@ -80,10 +80,39 @@ class IranDargahServicesTest extends ServiceTestCase
         $this->assertSame('authority-2', $this->purchasedId($payment));
         $this->assertSame('https://ipg.irandargah.com/v2/payments', $this->sentUrl());
         $this->assertSame('Bearer secret', $this->sent[0]['request']->getHeaderLine('Authorization'));
-        $this->assertSame('purchase-order-1', $this->sent[0]['request']->getHeaderLine('Idempotency-Key'));
+        $this->assertMatchesRegularExpression('/^purchase-[0-9a-f]{48}$/', $this->sentKey());
         $this->assertSame(100000, $this->sentJson()['amount']);
         $this->assertArrayNotHasKey('mobile', $this->sentJson());
         $this->assertSame('https://ipg.irandargah.com/startpay/authority-2', $payment->pay()->getAction());
+    }
+
+    public function testEveryPurchaseHasItsOwnKeyUnlessItIsRepeated(): void
+    {
+        $keys = [];
+
+        foreach ([null, null, 'attempt-1', 'attempt-1'] as $key) {
+            $payment = $this->second([], self::success('transaction', ['authority' => 'authority-2']));
+            $payment->detail(['orderId' => 'order-1'] + ($key === null ? [] : ['purchaseKey' => $key]))->purchase();
+            $keys[] = $this->sentKey();
+        }
+
+        $this->assertNotSame($keys[0], $keys[1]);
+        $this->assertSame($keys[2], $keys[3]);
+    }
+
+    public function testThePurchaseTakesTheCodeOfTheTestEnvironment(): void
+    {
+        $answer = ['status_code' => 100] + self::success('transaction', ['authority' => 'authority-2']);
+
+        $this->assertSame('authority-2', $this->purchasedId($this->second([], $answer)));
+
+        $payment = $this->second([], ['success' => false] + $answer);
+        $this->assertFails(self::PLAIN, static fn () => $payment->purchase());
+    }
+
+    private function sentKey(int $index = 0): string
+    {
+        return $this->sent[$index]['request']->getHeaderLine('Idempotency-Key');
     }
 
     public function testTheVerificationOfTheSecondVersion(): void
@@ -175,25 +204,58 @@ class IranDargahServicesTest extends ServiceTestCase
         ];
     }
 
-    #[DataProvider('processed')]
-    public function testARefundIsMadeAndSentToTheBank(int $http, bool $isPending): void
+    private function refund(string $key, int $http = 200): Payment
     {
-        $receipt = $this->second(
+        return $this->second(
             [],
             self::success('refund', ['refund_id' => 7, 'amount' => 40000]),
-            ['http' => $http, 'success' => !$isPending, 'data' => ['refund_id' => 7, 'reference' => 'bank-1']]
-        )->referenceId('333')->detail('refundKey', 'refund-1')->refund(40000);
-
-        $this->assertSame('333', $receipt->getReferenceId());
-        $this->assertSame($isPending, $receipt->getDetail('pending'));
-        $this->assertSame('bank-1', $receipt->getDetail('reference'));
-        $this->assertSame(40000, $this->sentJson()['amount']);
-        $this->assertSame('refund-1', $this->sent[0]['request']->getHeaderLine('Idempotency-Key'));
-        $this->assertStringEndsWith('/v2/refunds/7/process', $this->sentUrl(1));
+            ['http' => $http, 'success' => $http === 200, 'data' => ['refund_id' => 7, 'reference' => 'bank-1']]
+        )->referenceId('333')->detail('refundKey', $key);
     }
 
-    public static function processed(): array
+    public function testARefundIsMadeAndSentToTheBank(): void
     {
-        return ['done' => [200, false], 'left open by the bank' => [202, true]];
+        $receipt = $this->refund('refund-1')->refund(40000);
+
+        $this->assertSame('333', $receipt->getReferenceId());
+        $this->assertSame('bank-1', $receipt->getDetail('reference'));
+        $this->assertSame(40000, $this->sentJson()['amount']);
+        $this->assertStringEndsWith('/v2/refunds/7/process', $this->sentUrl(1));
+        $this->assertMatchesRegularExpression('/^refund-[0-9a-f]{48}$/', $this->sentKey());
+        $this->assertMatchesRegularExpression('/^process-[0-9a-f]{48}$/', $this->sentKey(1));
+    }
+
+    public function testARepeatedRefundHasTheSameKeys(): void
+    {
+        $keys = [];
+
+        // the gateway takes no other letters than latin ones, and at most 64 of them
+        foreach (['استرداد ۱', 'استرداد ۱', str_repeat('refund', 20)] as $key) {
+            $this->refund($key)->refund(40000);
+            $keys[] = [$this->sentKey(), $this->sentKey(1)];
+        }
+
+        $this->assertSame($keys[0], $keys[1]);
+        $this->assertNotSame($keys[0], $keys[2]);
+        $this->assertLessThanOrEqual(64, strlen($keys[2][1]));
+    }
+
+    public function testARefundTheBankLeavesOpenIsUnclear(): void
+    {
+        $payment = $this->refund('refund-1', 202);
+
+        $this->assertSame(202, $this->assertFails(self::UNCLEAR, static fn () => $payment->refund(40000))->getCode());
+        $this->assertCount(2, $this->sent);
+    }
+
+    public function testTheFirstVersionGivesNoReceiptOfARepeatedPaymentOfTheCallbackAlone(): void
+    {
+        $payment = $this->paymentWith('irandargah', [
+            $this->answer(['status' => 101, 'refId' => '333']),
+        ], [], ['code' => '100', 'authority' => 'authority-2'])->amount(100000);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
     }
 }
