@@ -4,21 +4,55 @@ namespace Shetabit\Multipay\Drivers\SEP;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
-use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class SEP extends Driver
+/**
+ * Saman Electronic Payment, with the services of its guide, version 3.6 (Dey 1404), read on 2026-12-26.
+ *
+ * @see https://sep.ir/uploads/1/2026/May/11/IPG_Doc.zip
+ */
+class SEP extends Driver implements Reversible
 {
+    use AsksGateway;
     use HasIranCurrency;
 
+    private const int REVERSED = 5;
+
+    /**
+     * The codes of a token request that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [5, 8, 12, 21];
+
+    /**
+     * The codes of a payment that does not exist, or that was given back.
+     *
+     * The code of a payment that is too old is not one of them: it may have been verified in time.
+     */
+    private const array PAYMENT_REFUSALS = [-2, self::REVERSED];
+
+    /**
+     * The codes of a payment that is not given back: it does not exist, or it is too old.
+     */
+    private const array REVERSAL_REFUSALS = [-2, -6];
+
+    /**
+     * The code of a second request for the same payment, which tells nothing about the first one.
+     */
+    private const array UNCLEAR_CODES = [2];
     public const string TOKEN_URL = '/onlinepg/onlinepg';
     public const string PAYMENT_URL = '/OnlinePG/OnlinePG';
     public const string VERIFICATION_URL = '/verifyTxnRandomSessionkey/ipg/VerifyTransaction';
+    public const string REVERSE_URL = '/verifyTxnRandomSessionkey/ipg/ReverseTransaction';
 
     /**
      * SEP HTTP Client.
@@ -42,7 +76,7 @@ class SEP extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object)$settings;
-        $this->client = new Client([
+        $this->client = $this->newHttpClient([
             'curl' => [CURLOPT_SSL_CIPHER_LIST => 'DEFAULT@SECLEVEL=1'],
         ]);
     }
@@ -53,7 +87,6 @@ class SEP extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \SoapFault
      */
     public function purchase(): string|int|null
     {
@@ -70,24 +103,18 @@ class SEP extends Driver
             'ResNum4' => $this->invoice->getDetail('ResNum4') ?? '',
         ];
 
-        $response = $this->client->post(
+        $response = $this->ask(
+            'POST',
             $this->buildUrl(self::TOKEN_URL),
-            [
-                'json' => $data,
-            ]
+            ['json' => $data],
+            PurchaseFailedException::class
         );
+        $responseData = $this->fields($response);
 
-        $responseStatus = $response->getStatusCode();
+        if (($responseData['status'] ?? null) != 1 || empty($responseData['token'])) {
+            $errorCode = $responseData['errorCode'] ?? null;
 
-        if ($responseStatus !== 200) { // if something has done in a wrong way
-            $this->purchaseFailed(0);
-        }
-
-        $jsonBody = $response->getBody()->getContents();
-        $responseData = json_decode($jsonBody, true);
-
-        if ($responseData['status'] != 1) {
-            $this->purchaseFailed($responseData['errorCode']);
+            $this->purchaseFailed(is_scalar($errorCode) ? (string) $errorCode : null);
         }
 
         // set transaction id
@@ -119,7 +146,6 @@ class SEP extends Driver
      *
      *
      * @throws InvalidPaymentException
-     * @throws \SoapFault
      */
     public function verify(): ReceiptInterface
     {
@@ -137,52 +163,108 @@ class SEP extends Driver
             $this->notVerified(-108);
         }
 
-        $response = $this->client->post(
-            $this->buildUrl(self::VERIFICATION_URL),
-            [
-                'json' => $data,
-            ]
-        );
+        $responseData = $this->operate(self::VERIFICATION_URL, $data, InvalidPaymentException::class);
+        $resultCode = $responseData['ResultCode'];
 
-        if ($response->getStatusCode() !== 200) {
-            $this->notVerified(0);
+        if ($resultCode != 0) {
+            $this->notVerified($resultCode);
         }
 
-        $jsonData = $response->getBody()->getContents();
-        $responseData = json_decode($jsonData, true);
-
-        if ($responseData['ResultCode'] != 0) {
-            $this->notVerified($responseData['ResultCode']);
-        }
-
-        $transactionDetail = $responseData['TransactionDetail'];
-
-        $verifiedAmount = $this->convertAmountToRial($this->invoice->getAmount());
-        if ($verifiedAmount !== $transactionDetail['AffectiveAmount']) {
-            $this->notVerified(-107);
-        }
+        $transactionDetail = is_array($responseData['TransactionDetail'] ?? null)
+            ? $responseData['TransactionDetail']
+            : [];
 
         $receipt = $this->createReceipt($data['RefNum']);
         $receipt->detail([
-            'traceNo' => $transactionDetail['StraceNo'],
-            'referenceNo' => $transactionDetail['RRN'],
+            'traceNo' => $transactionDetail['StraceNo'] ?? null,
+            'referenceNo' => $transactionDetail['RRN'] ?? null,
             'transactionId' => $this->getRequest()->input('ResNum'),
-            'RefNum' => $transactionDetail['RefNum'],
-            'cardNo' => $transactionDetail['MaskedPan'],
+            'RefNum' => $transactionDetail['RefNum'] ?? null,
+            'cardNo' => $transactionDetail['MaskedPan'] ?? null,
         ]);
 
         // Add additional data specific for SEP gateway
         $receipt->detail([
-            'TerminalNumber' => $transactionDetail['TerminalNumber'],
-            'OrginalAmount' => $transactionDetail['OrginalAmount'],
-            'AffectiveAmount' => $transactionDetail['AffectiveAmount'],
-            'StraceDate' => $transactionDetail['StraceDate'],
+            'TerminalNumber' => $transactionDetail['TerminalNumber'] ?? null,
+            'OrginalAmount' => $transactionDetail['OrginalAmount'] ?? null,
+            'AffectiveAmount' => $transactionDetail['AffectiveAmount'] ?? null,
+            'StraceDate' => $transactionDetail['StraceDate'] ?? null,
             // SEP documents are not up-to-date. This will fix different
             // between variable name in docs and actual returned values.
-            'Amount' => $transactionDetail['OrginalAmount'],
+            'Amount' => $transactionDetail['OrginalAmount'] ?? null,
         ]);
+        $receipt->withFacts(PaymentFacts::read(
+            amount: $transactionDetail['AffectiveAmount'] ?? null,
+            referenceNumber: $transactionDetail['RRN'] ?? null,
+            cardNumber: $transactionDetail['MaskedPan'] ?? null,
+            cardHash: $transactionDetail['HashedPan'] ?? null,
+            paidAt: $transactionDetail['StraceDate'] ?? null,
+        ));
+
+        // the gateway leaves comparing the amount to the merchant
+        $this->requireExactAmount($receipt, $this->translateResult(-107), -107);
 
         return $receipt;
+    }
+
+    /**
+     * Take the whole verified payment back, within 50 minutes of it.
+     *
+     * The invoice needs the reference id of the receipt.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $refNum = $this->requireReferenceId(InvalidRefundException::class);
+        $answer = $this->operate(self::REVERSE_URL, [
+            'RefNum' => (string) $refNum,
+            'TerminalNumber' => $this->settings->terminalId,
+        ], InvalidRefundException::class);
+        $code = $answer['ResultCode'];
+
+        // a payment that was reversed before is what was asked for
+        if ($code != 0 && $code != self::REVERSED) {
+            throw $this->failure(
+                InvalidRefundException::class,
+                $this->translateResult($code),
+                $code,
+                self::REVERSAL_REFUSALS,
+                self::UNCLEAR_CODES
+            );
+        }
+
+        return $this->createReceipt($refNum)
+            ->detail(is_array($answer['TransactionDetail'] ?? null) ? $answer['TransactionDetail'] : []);
+    }
+
+    /**
+     * The gateway takes a verified payment back within 50 minutes of it.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 50;
+    }
+
+    /**
+     * Ask the gateway for an operation on a payment, and retrieve its answer, which has a result code.
+     *
+     * @param class-string<InvalidPaymentException> $exception thrown without a result code
+     *
+     * @return array<array-key, mixed>
+     *
+     * @throws InvalidPaymentException
+     */
+    private function operate(string $path, array $data, string $exception): array
+    {
+        $answer = $this->fields($this->ask('POST', $this->buildUrl($path), ['json' => $data], $exception));
+        $code = $answer['ResultCode'] ?? null;
+
+        if (!is_int($code) && !is_string($code)) {
+            throw $this->failure($exception, $this->translateResult(null), null, [], ['']);
+        }
+
+        return $answer;
     }
 
     /**
@@ -222,7 +304,12 @@ class SEP extends Driver
      */
     protected function purchaseFailed(int|string|null $status) : never
     {
-        throw new PurchaseFailedException($this->translateStatus($status), (int) $status);
+        throw $this->failure(
+            PurchaseFailedException::class,
+            $this->translateStatus($status),
+            $status,
+            self::PURCHASE_REFUSALS
+        );
     }
 
     /**
@@ -254,7 +341,21 @@ class SEP extends Driver
      *
      * @throws InvalidPaymentException
      */
-    private function notVerified(int|string|null $status): void
+    private function notVerified(int|string|null $status): never
+    {
+        throw $this->failure(
+            InvalidPaymentException::class,
+            $this->translateResult($status),
+            $status,
+            self::PAYMENT_REFUSALS,
+            self::UNCLEAR_CODES
+        );
+    }
+
+    /**
+     * The message of the result code of a verification or a reversal.
+     */
+    private function translateResult(int|string|null $status): string
     {
         $translations = [
             -2 => ' تراکنش یافت نشد.',
@@ -268,9 +369,6 @@ class SEP extends Driver
             -108 => 'اطلاعات پرداخت با فاکتور همخوانی ندارد.',
         ];
 
-        if (array_key_exists($status, $translations)) {
-            throw new InvalidPaymentException($translations[$status], (int)$status);
-        }
-        throw new InvalidPaymentException('خطای ناشناخته ای رخ داده است.', (int)$status);
+        return $translations[(string) $status] ?? 'خطای ناشناخته ای رخ داده است.';
     }
 }
