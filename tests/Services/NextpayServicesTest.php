@@ -32,7 +32,7 @@ class NextpayServicesTest extends ServiceTestCase
     {
         return [
             'refused by the payer or the bank' => [-2, self::REFUSED],
-            'not found' => [-37, self::REFUSED],
+            'not found' => [-37, self::PLAIN],
             'waiting for the bank' => [-3, self::UNCLEAR],
             'a silent bank' => [-72, self::UNCLEAR],
             'done before' => [-49, self::PLAIN],
@@ -77,7 +77,7 @@ class NextpayServicesTest extends ServiceTestCase
         return [
             'it failed' => [-91, self::REFUSED],
             'canceled, or reversed before' => [-4, self::PLAIN],
-            'not enough money' => [-93, self::REFUSED],
+            'not enough money' => [-93, self::PLAIN],
             'an error on the way' => [-92, self::UNCLEAR],
             // the code of a verification says nothing about a reversal
             'the code of a success' => [0, self::PLAIN],

@@ -191,8 +191,10 @@ class Parspal extends Driver
         ]);
         $paid = $body['paid_amount'] ?? null;
 
+        $paid = is_string($paid) ? str_replace(',', '', trim($paid)) : $paid;
+
         // the payer may have paid a fee on top of the amount
-        if (is_numeric($paid) && (float) $paid <= $data['amount'] - 1) {
+        if ($paid !== null && $paid !== '' && (!is_numeric($paid) || (float) $paid <= $data['amount'] - 1)) {
             throw new AmountMismatchException($receipt);
         }
 

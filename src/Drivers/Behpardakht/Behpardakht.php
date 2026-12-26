@@ -78,7 +78,7 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
      * The codes of a reversal that was not accepted. One that was made before has its own code.
      */
     private const array REVERSAL_REFUSALS = [
-        '21', '23', '24', '25', '32', '33', '35', '42', '44', '45', '46', '47', '54', '55', '61', '421',
+        '21', '23', '24', '25', '32', '33', '35', '42', '44', '45', '46', '47', '54', '55', '421',
     ];
 
     /**
@@ -310,7 +310,7 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
                 $this->translateStatus($code),
                 $code,
                 self::REVERSAL_REFUSALS,
-                self::UNCLEAR_CODES
+                [...self::UNCLEAR_CODES, '61']
             );
         }
 

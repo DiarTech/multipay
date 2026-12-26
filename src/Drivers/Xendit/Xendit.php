@@ -192,7 +192,9 @@ class Xendit extends Driver implements Inquirable, Refundable
 
             $currency = $result['currency'] ?? null;
 
-            if ($currency !== null && $currency !== ($this->settings->currency ?? 'IDR')) {
+            if ($currency !== null
+                && (!is_string($currency) || strcasecmp($currency, (string) ($this->settings->currency ?? 'IDR')) !== 0)
+            ) {
                 throw new AmountMismatchException($this->createReceipt($result), 'Invoice currency mismatch.');
             }
 

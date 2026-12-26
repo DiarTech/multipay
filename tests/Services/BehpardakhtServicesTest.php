@@ -371,6 +371,13 @@ class BehpardakhtServicesTest extends ServiceTestCase
         $this->assertSame([], $this->sent);
     }
 
+    public function testAReversalAfterAFailedSettlementIsUnclear(): void
+    {
+        $payment = $this->paid($this->payment(['61']));
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->reverse());
+    }
+
     public function testAServiceNeedsTheOrderIdOfThePurchase(): void
     {
         $payment = $this->payment([])->referenceId('5142510');

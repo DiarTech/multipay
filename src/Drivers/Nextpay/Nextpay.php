@@ -37,16 +37,16 @@ class Nextpay extends Driver implements Reversible
     ];
 
     /**
-     * The codes of a payment that the payer or the bank refused, or that does not exist.
+     * The codes of a payment that the payer or the bank refused. Not -37, that it is not found.
      */
-    private const array PAYMENT_REFUSALS = [-2, -4, -34, -37];
+    private const array PAYMENT_REFUSALS = [-2, -4, -34];
 
     /**
-     * The codes of a payment that is not given back. Not -2 and -4, that it is not paid or is canceled: it may have been
-     * reversed before.
+     * The codes of a payment that is not given back. Not -2, -4, -37 and -93, that it is not paid, is canceled or is not
+     * found, or that there is not enough money: it may have been reversed before.
      */
     private const array REVERSAL_REFUSALS = [
-        -20, -21, -22, -24, -29, -33, -34, -35, -37, -39, -40, -91, -93, -94,
+        -20, -21, -22, -24, -29, -33, -34, -35, -39, -40, -91, -94,
     ];
 
     /**

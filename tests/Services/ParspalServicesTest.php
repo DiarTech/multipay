@@ -52,7 +52,10 @@ class ParspalServicesTest extends ServiceTestCase
             'not told' => [null, true],
             'the same' => [10000, true],
             'with the fee' => ['10100', true],
+            'with separators' => ['10,000', true],
             'less' => [1000, false],
+            'less, with separators' => ['1,000', false],
+            'no number' => ['abc', false],
         ];
     }
 

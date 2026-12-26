@@ -94,6 +94,7 @@ class FanavacardServicesTest extends ServiceTestCase
     {
         return [
             'not paid' => [['Result' => 'erScm_OrgTransNotApproved'], self::REFUSED],
+            'not found' => [['Result' => 'erScm_DecideTransNotFound'], self::PLAIN],
             'reversed' => [['Result' => 'erScm_OrgTransReversedBefore'], self::REFUSED],
             'the switch does not answer' => [['Result' => 'erScm_TimeoutFromSwitch'], self::UNCLEAR],
             'another server' => [['Result' => 'erAAS_InvalidSourceIp'], self::PLAIN],
@@ -159,7 +160,9 @@ class FanavacardServicesTest extends ServiceTestCase
     public static function reversalFailures(): array
     {
         return [
-            'not allowed' => ['erScm_ReverseNotAllowed', self::REFUSED],
+            'not paid' => ['erScm_OrgTransNotApproved', self::REFUSED],
+            'not allowed' => ['erScm_ReverseNotAllowed', self::PLAIN],
+            'not found' => ['erScm_DecideTransNotFound', self::PLAIN],
             'the switch does not answer' => ['erScm_NotConnectSwitch', self::UNCLEAR],
             'another server' => ['erAAS_InvalidSourceIp', self::PLAIN],
         ];

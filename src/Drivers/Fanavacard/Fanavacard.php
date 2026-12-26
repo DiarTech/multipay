@@ -64,15 +64,14 @@ class Fanavacard extends Driver implements Reversible
      * The results of a payment that was not made, that is not known, or that was given back.
      */
     private const array PAYMENT_REFUSALS = [
-        'erScm_OrgTransNotApproved', 'erScm_DecideTransNotFound', self::REVERSED_BEFORE,
+        'erScm_OrgTransNotApproved', self::REVERSED_BEFORE,
     ];
 
     /**
-     * The results of a payment that is not given back.
+     * The result of a payment that is not given back. Not that it is not found, or not allowed any more: an earlier
+     * request for the same reversal may be the reason of them.
      */
-    private const array REVERSAL_REFUSALS = [
-        'erScm_OrgTransNotApproved', 'erScm_DecideTransNotFound', 'erScm_ReverseNotAllowed',
-    ];
+    private const array REVERSAL_REFUSALS = ['erScm_OrgTransNotApproved'];
 
     /**
      * What the results of a gateway or a switch that is out of order, or that asks for the request again, end with after

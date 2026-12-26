@@ -15,6 +15,15 @@ class XenditServicesTest extends ServiceTestCase
             ->transactionId('invoice-1');
     }
 
+    public function testTheCurrencyMayBeInSmallLetters(): void
+    {
+        $payment = $this->payment(
+            ['id' => 'invoice-1', 'status' => 'PAID', 'amount' => 1000, 'currency' => 'IDR']
+        )->config('currency', 'idr');
+
+        $this->assertSame('invoice-1', $payment->verify()->getReferenceId());
+    }
+
     #[DataProvider('unpaid')]
     public function testVerifySortsAnInvoiceThatIsNotPaid(string $status, string $kind): void
     {
