@@ -5,20 +5,33 @@ namespace Shetabit\Multipay\Drivers\Shepa;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Shepa extends Driver
+/**
+ * Shepa, with the services of its page for the rial gateway (changed on 2025-09-13), read on 2026-12-26.
+ *
+ * The gateway tells its errors in words and without codes, so none of them is taken as a refusal.
+ *
+ * @see https://shepa.com/doc/rial-gateway/
+ */
+class Shepa extends Driver implements Refundable
 {
+    use AsksGateway;
     use HasIranCurrency;
 
     public const string PURCHASE_URL = '/api/v1/token';
     public const string PAYMENT_URL = '/v1/';
     public const string VERIFICATION_URL = '/api/v1/verify';
+    public const string REFUND_URL = '/api/v1/refund-transaction';
 
     /**
      * HTTP Client.
@@ -35,7 +48,7 @@ class Shepa extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -67,23 +80,12 @@ class Shepa extends Driver
             'description' => $this->extractDetails('description'),
         ];
 
-        $response = $this->client->request(
-            'POST',
-            $this->getPurchaseUrl(),
-            [
-                'form_params' => $data,
-                'http_errors' => false,
-            ]
+        $body = $this->fields(
+            $this->ask('POST', $this->getPurchaseUrl(), ['form_params' => $data], PurchaseFailedException::class)
         );
 
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        if (!empty($body['error']) || !empty($body['errors'])) {
-            $errors = empty($body['error'])
-                ? $body['errors']
-                : $body['error'];
-
-            throw new PurchaseFailedException(implode(', ', $errors));
+        if ($this->hasErrors($body) || empty($body['result']['token'])) {
+            throw new PurchaseFailedException($this->errorsOf($body, 'درگاه شناسه‌ای برای پرداخت برنگرداند.'));
         }
 
         $this->invoice->transactionId($body['result']['token']);
@@ -103,8 +105,7 @@ class Shepa extends Driver
     }
 
     /**
-     * Verify payment
-     *
+     * Verify payment, within 15 minutes: the payer gets the money of an unverified payment back.
      *
      * @throws InvalidPaymentException
      */
@@ -122,40 +123,97 @@ class Shepa extends Driver
             'amount' => $this->getInvoiceAmount()
         ];
 
-        $response = $this->client->request(
-            'POST',
-            $this->getVerificationUrl(),
-            [
-                'json' => $data,
-                'headers' => [
-                    'Content-Type' => 'application/json',
-                ],
-                'http_errors' => false,
-            ]
+        $body = $this->fields(
+            $this->ask('POST', $this->getVerificationUrl(), ['json' => $data], InvalidPaymentException::class)
         );
+        $result = $body['result'] ?? null;
 
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        if (!empty($body['error']) || !empty($body['errors'])) {
-            $errors = empty($body['error'])
-                ? $body['errors']
-                : $body['error'];
-
-            throw new InvalidPaymentException(implode(', ', $errors));
+        if ($this->hasErrors($body) || !is_array($result) || empty($result['refid'])) {
+            throw new InvalidPaymentException($this->errorsOf($body, 'پرداخت تایید نشد.'));
         }
 
-        $refId = $body['result']['refid'];
-        $receipt =  $this->createReceipt($refId);
+        $receipt = $this->createReceipt($result['refid'])
+            ->detail([
+                'refid' => $result['refid'],
+                'transaction_id' => $result['transaction_id'] ?? null,
+                'amount' => $result['amount'] ?? null,
+                'card_pan' => $result['card_pan'] ?? null,
+                'date' => $result['date'] ?? null,
+            ])
+            ->withFacts(PaymentFacts::read(
+                amount: $result['amount'] ?? null,
+                referenceNumber: $result['refid'],
+                cardNumber: $result['card_pan'] ?? null,
+                paidAt: $result['date'] ?? null,
+            ));
 
-        $receipt->detail([
-            'refid' => $refId,
-            'transaction_id' => $body['result']['transaction_id'],
-            'amount' => $body['result']['amount'],
-            'card_pan' => $body['result']['card_pan'],
-            'date' => $body['result']['date'],
-        ]);
+        $this->requireInvoiceAmount($receipt);
 
         return $receipt;
+    }
+
+    /**
+     * Give the whole payment back.
+     *
+     * The refund has to be turned on in the panel of the gateway, and its account charged. The invoice needs the
+     * `transaction_id` detail of the receipt, or the same as `transId`. The page of the gateway does not tell whether
+     * it takes a part of the payment, nor what it does with the same request twice: look in the panel before you repeat
+     * one without a clear answer.
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        $this->requireWholeRefund($amount);
+
+        $transactionId = $this->invoice->getDetail('transaction_id') ?? $this->invoice->getDetail('transId');
+
+        if (!is_scalar($transactionId) || (string) $transactionId === '') {
+            throw new InvalidRefundException('The "transaction_id" of the receipt is missing.');
+        }
+
+        $body = $this->fields($this->ask('POST', $this->buildUrl(self::REFUND_URL), ['json' => [
+            'api' => $this->settings->merchantId,
+            'amount' => $this->getInvoiceAmount(),
+            'transaction_id' => $transactionId,
+        ]], InvalidRefundException::class));
+
+        if ($this->hasErrors($body) || empty($body['success'])) {
+            throw new InvalidRefundException($this->errorsOf($body, 'بازگشت وجه انجام نشد.'));
+        }
+
+        // the result is the tracking code of the refund
+        return $this->createReceipt($this->invoice->getReferenceId() ?? $transactionId)->detail($body);
+    }
+
+    public static function supportsPartialRefunds(): bool
+    {
+        return false;
+    }
+
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    private function hasErrors(array $body): bool
+    {
+        return !empty($body['error']) || !empty($body['errors']);
+    }
+
+    /**
+     * The errors of an answer, which have no codes, or the given message for an answer without any.
+     *
+     * @param array<array-key, mixed> $body
+     */
+    private function errorsOf(array $body, string $default): string
+    {
+        $errors = [];
+        $given = (array) (empty($body['error']) ? $body['errors'] ?? [] : $body['error']);
+
+        array_walk_recursive($given, static function (mixed $error) use (&$errors): void {
+            $errors[] = (string) $error;
+        });
+
+        return implode(', ', $errors) ?: $default;
     }
 
     /**
