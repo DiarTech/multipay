@@ -11,6 +11,7 @@ use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
@@ -94,18 +95,22 @@ class Bajet extends Driver implements Inquirable
             $payload = ['referenceId' => $referenceId];
             $inquiry = $this->authedRequest('inquiry', $payload);
             $this->checkIdentity($inquiry, $referenceId);
-            if ($this->integer($inquiry['amount'] ?? null) !== $amount) {
-                throw new RuntimeException('Bajet transaction amount does not match the invoice.');
-            }
+            $paid = $this->integer($inquiry['amount'] ?? null);
             if (($inquiry['finalStatus'] ?? null) === 'VERIFIED') {
-                throw new PreviouslyVerifiedException('Bajet transaction was already verified.')->withReceipt(
-                    new Receipt('bajet', $referenceId)
-                        ->detail([
-                            'orderId' => $inquiry['orderId'] ?? null,
-                            'apiCurrency' => $this->settings->apiCurrency,
-                        ])
-                        ->withFacts($this->facts($amount))
-                );
+                $receipt = new Receipt('bajet', $referenceId)
+                    ->detail([
+                        'orderId' => $inquiry['orderId'] ?? null,
+                        'apiCurrency' => $this->settings->apiCurrency,
+                    ])
+                    ->withFacts($this->facts($paid));
+
+                // the money of a verified payment is taken, whatever its amount is
+                throw $paid === $amount
+                    ? new PreviouslyVerifiedException('Bajet transaction was already verified.')->withReceipt($receipt)
+                    : new AmountMismatchException($receipt, 'Bajet transaction amount does not match the invoice.');
+            }
+            if ($paid !== $amount) {
+                throw new RuntimeException('Bajet transaction amount does not match the invoice.');
             }
             if (($inquiry['finalStatus'] ?? null) !== 'SUCCESS') {
                 throw new RuntimeException('Bajet transaction is not ready for verification.');

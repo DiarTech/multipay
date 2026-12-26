@@ -132,10 +132,14 @@ class XenditTest extends DriverTestCase
             new ConnectException('connection refused', new Request('GET', 'v2/invoices/invoice-1')),
         ]);
 
-        $this->expectException(InvalidPaymentException::class);
-        $this->expectExceptionMessage('Failed to get invoice: connection refused');
-
-        $driver->inquiry();
+        try {
+            $driver->inquiry();
+            $this->fail('The inquiry did not fail.');
+        } catch (InvalidPaymentException $exception) {
+            // the message of the client may have the url and the answer of the gateway in it
+            $this->assertSame('Failed to get the invoice.', $exception->getMessage());
+            $this->assertSame('connection refused', $exception->getPrevious()?->getMessage());
+        }
     }
 
     public function testInquiryFailsWhenXenditReturnsNoInvoice(): void

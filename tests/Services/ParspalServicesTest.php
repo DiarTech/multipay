@@ -3,6 +3,7 @@
 namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Payment;
 
@@ -26,6 +27,33 @@ class ParspalServicesTest extends ServiceTestCase
         $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
         // the receipt number is the one of the payer, and may belong to another payment
         $this->assertNull($exception->getReceipt());
+    }
+
+    #[DataProvider('paidAmounts')]
+    public function testVerifyRefusesALowerAmount(int|string|null $paid, bool $isTaken): void
+    {
+        $payment = $this->payment(['status' => 'SUCCESSFUL', 'id' => '1', 'paid_amount' => $paid]);
+
+        if ($isTaken) {
+            $this->assertSame('receipt-1', $payment->verify()->getReferenceId());
+
+            return;
+        }
+
+        $this->assertInstanceOf(
+            AmountMismatchException::class,
+            $this->assertFails(self::PLAIN, static fn () => $payment->verify())
+        );
+    }
+
+    public static function paidAmounts(): array
+    {
+        return [
+            'not told' => [null, true],
+            'the same' => [10000, true],
+            'with the fee' => ['10100', true],
+            'less' => [1000, false],
+        ];
     }
 
     #[DataProvider('failures')]

@@ -10,6 +10,7 @@ use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
@@ -62,10 +63,11 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
     ];
 
     /**
-     * The codes of a payment that is not given back: not paid, settled already, or too late.
+     * The codes of a payment that is not given back: not paid, or settled already. Not that it was canceled before
+     * (13021), is not paid (13022) or is too old (13076): it may have been reversed before.
      */
     private const array REVERSAL_REFUSALS = [
-        13016, 13021, 13022, 13025, self::CONFIRMED, 13030, 13035, 13045, 13046, 13076, 13316, 13324, 13325, 13383,
+        13016, 13025, self::CONFIRMED, 13030, 13035, 13045, 13046, 13316, 13324, 13325, 13383,
     ];
 
     /**
@@ -193,10 +195,12 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
             );
         }
 
-        // the payment is not verified yet, so the gateway gives a payment of another amount back by itself
         $amount = $this->convertAmountToRial($this->invoice->getAmount());
         if (!isset($invoiceDetails['amount']) || $amount != $invoiceDetails['amount']) {
-            throw new InvalidPaymentException('Invalid amount');
+            // the gateway gives a payment that is not verified back by itself, but keeps the money of the other ones
+            throw $invoiceInquiryStatus === 0 || !isset($invoiceDetails['amount'])
+                ? new InvalidPaymentException('Invalid amount')
+                : new AmountMismatchException($this->createReceipt([], $invoiceDetails), 'Invalid amount');
         }
 
         if ($isRepeated) {
@@ -218,7 +222,9 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
                 ]
             );
         } catch (InvalidPaymentException $exception) {
-            if (in_array($exception->getCode(), [self::CONFIRMED, self::ALREADY_VERIFIED], true)) {
+            $repeated = [self::CONFIRMED, self::ALREADY_VERIFIED, self::ALREADY_SETTLED];
+
+            if (in_array($exception->getCode(), $repeated, true)) {
                 throw new PreviouslyVerifiedException($exception->getMessage(), $exception->getCode())
                     ->withReceipt($this->createReceipt([], $invoiceDetails));
             }

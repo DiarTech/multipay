@@ -4,6 +4,7 @@ namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Payment;
 
@@ -101,6 +102,7 @@ class PasargadServicesTest extends ServiceTestCase
         return [
             'told by the inquiry' => [[self::inquired(['status' => 13029])]],
             'told by the confirmation' => [[self::inquired(), ['resultCode' => 13029]]],
+            'settled, told by the confirmation' => [[self::inquired(), ['resultCode' => 13046]]],
         ];
     }
 
@@ -113,6 +115,25 @@ class PasargadServicesTest extends ServiceTestCase
         $this->assertSame(13034, $exception->getCode());
         $this->assertNotNull($exception->getReceipt());
         $this->assertCount(2, $this->sent);
+    }
+
+    #[DataProvider('otherAmounts')]
+    public function testAnotherAmountHasItsReceiptOnceItsMoneyIsTaken(int $state, bool $isTaken): void
+    {
+        $payment = $this->payment([self::inquired(['status' => $state, 'amount' => 9000])]);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertSame($isTaken, $exception instanceof AmountMismatchException);
+        $this->assertCount(2, $this->sent, 'nothing is confirmed');
+
+        if ($exception instanceof AmountMismatchException) {
+            $this->assertSame(9000, $exception->getReceipt()->getFacts()->amount);
+        }
+    }
+
+    public static function otherAmounts(): array
+    {
+        return ['paid' => [0, false], 'verified' => [13034, true], 'confirmed' => [13029, true]];
     }
 
     #[DataProvider('states')]
@@ -195,6 +216,9 @@ class PasargadServicesTest extends ServiceTestCase
     {
         return [
             'confirmed' => [13029, self::REFUSED],
+            // or it was reversed before
+            'canceled before' => [13021, self::PLAIN],
+            'too late' => [13076, self::PLAIN],
             'the gateway failed' => [500, self::UNCLEAR],
             'an unknown code' => [99999, self::PLAIN],
         ];

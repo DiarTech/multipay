@@ -9,6 +9,7 @@ use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
@@ -52,12 +53,10 @@ class Cryptomus extends Driver implements Inquirable, Refundable
     ];
 
     /**
-     * The answers to a refund that gives no money back.
+     * The answers to a refund that gives no money back. Not that only completed payments are refunded: a payment that was
+     * refunded before is no completed one any more.
      */
-    private const array REFUND_REFUSALS = [
-        'Payment was not found',
-        'Refunds are made only for completed payments',
-    ];
+    private const array REFUND_REFUSALS = ['Payment was not found'];
 
     protected Client $client;
 
@@ -80,6 +79,9 @@ class Cryptomus extends Driver implements Inquirable, Refundable
     /**
      * Create an invoice on the gateway.
      *
+     * The gateway answers an order id it knows with the invoice it has for it, which may be of another amount: the
+     * purchase fails then, and needs another `orderId` detail.
+     *
      * @see https://doc.cryptomus.com/merchant-api/payments/creating-invoice
      *
      * @throws PurchaseFailedException
@@ -99,6 +101,10 @@ class Cryptomus extends Driver implements Inquirable, Refundable
         }
 
         $result = $this->send($this->buildUrl(self::PURCHASE_URL), $data, PurchaseFailedException::class);
+
+        if (!$this->isOfTheInvoice($result)) {
+            throw new PurchaseFailedException('The gateway has an invoice of another amount for this order id.');
+        }
 
         $this->invoice->transactionId($result['uuid']);
         $this->paymentUrl = $result['url'];
@@ -156,7 +162,34 @@ class Cryptomus extends Driver implements Inquirable, Refundable
             );
         }
 
-        return new Receipt('cryptomus', $result['uuid'])->detail($result);
+        $receipt = new Receipt('cryptomus', $result['uuid'])->detail($result);
+
+        if (!$this->isOfTheInvoice($result)) {
+            throw new AmountMismatchException($receipt);
+        }
+
+        return $receipt;
+    }
+
+    /**
+     * Whether an invoice of the gateway is of the amount and the currency of the invoice.
+     *
+     * An invoice made only to verify may have no amount: there is nothing to compare then.
+     *
+     * @param array<array-key, mixed> $result
+     */
+    private function isOfTheInvoice(array $result): bool
+    {
+        $expected = (float) $this->invoice->getAmount();
+        $amount = $result['amount'] ?? null;
+        $currency = $result['currency'] ?? null;
+
+        if ($expected <= 0) {
+            return true;
+        }
+
+        return ($amount === null || (is_numeric($amount) && abs((float) $amount - $expected) < 0.000000005))
+            && ($currency === null || strcasecmp((string) $currency, (string) $this->settings->currency) === 0);
     }
 
     /**

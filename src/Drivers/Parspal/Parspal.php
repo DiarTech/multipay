@@ -5,6 +5,7 @@ namespace Shetabit\Multipay\Drivers\Parspal;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
@@ -188,6 +189,12 @@ class Parspal extends Driver
             'paid_amount' => $body['paid_amount'] ?? null,
             'message' => $body['message'] ?? null,
         ]);
+        $paid = $body['paid_amount'] ?? null;
+
+        // the payer may have paid a fee on top of the amount
+        if (is_numeric($paid) && (float) $paid <= $data['amount'] - 1) {
+            throw new AmountMismatchException($receipt);
+        }
 
         return $receipt;
     }

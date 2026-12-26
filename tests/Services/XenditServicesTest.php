@@ -28,13 +28,37 @@ class XenditServicesTest extends ServiceTestCase
         return ['expired' => ['EXPIRED', self::REFUSED], 'pending' => ['PENDING', self::PLAIN]];
     }
 
-    public function testVerifyKeepsTheReceiptOfAnotherAmount(): void
+    #[DataProvider('otherAmounts')]
+    public function testVerifyKeepsTheReceiptOfAnotherAmount(array $invoice): void
     {
-        $payment = $this->payment(['id' => 'invoice-1', 'status' => 'PAID', 'amount' => 10]);
+        $payment = $this->payment($invoice + ['id' => 'invoice-1', 'status' => 'PAID']);
         $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
 
         $this->assertInstanceOf(AmountMismatchException::class, $exception);
         $this->assertSame('invoice-1', $exception->getReceipt()->getReferenceId());
+    }
+
+    public static function otherAmounts(): array
+    {
+        return [
+            'amount' => [['amount' => 10, 'currency' => 'IDR']],
+            'currency' => [['amount' => 1000, 'currency' => 'PHP']],
+        ];
+    }
+
+    #[DataProvider('steps')]
+    public function testAMessageDoesNotHaveTheAnswerOfTheGateway(string $step): void
+    {
+        $payment = $this->payment(['message' => 'the secret of the answer'], 400);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->{$step}());
+
+        $this->assertStringNotContainsString('secret', $exception->getMessage());
+        $this->assertStringNotContainsString('http', $exception->getMessage());
+    }
+
+    public static function steps(): array
+    {
+        return ['purchase' => ['purchase'], 'verify' => ['verify'], 'inquiry' => ['inquiry']];
     }
 
     public function testItRefundsAPartOfThePayment(): void
@@ -70,6 +94,9 @@ class XenditServicesTest extends ServiceTestCase
             'failed' => [['status' => 'FAILED', 'failure_code' => 'X'], self::REFUSED],
             'more than is left' => [['error_code' => 'REFUND_AMOUNT_EXCEEDED'], self::PLAIN],
             'in progress' => [['error_code' => 'REFUND_IN_PROGRESS'], self::UNCLEAR],
+            // or it was refunded before
+            'too many parts' => [['error_code' => 'PARTIAL_REFUND_COUNTS_EXCEEDED'], self::PLAIN],
+            'a wrong state' => [['error_code' => 'INELIGIBLE_TRANSACTION'], self::PLAIN],
         ];
     }
 

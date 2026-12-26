@@ -32,16 +32,14 @@ class Xendit extends Driver implements Inquirable, Refundable
     use AsksGateway;
 
     /**
-     * The errors of a refund that gives no money back. The ones about the amount are not here: a refund that was made
-     * before gives them too.
+     * The errors of a refund that gives no money back. The ones about the amount, the number of refunds and the state of
+     * the payment are not here: a refund that was made before gives them too.
      */
     private const array REFUND_REFUSALS = [
         'FAILED',
         'REFUND_NOT_SUPPORTED',
         'PARTIAL_REFUND_NOT_SUPPORTED',
-        'PARTIAL_REFUND_COUNTS_EXCEEDED',
         'INSUFFICIENT_BALANCE',
-        'INELIGIBLE_TRANSACTION',
     ];
 
     /**
@@ -141,7 +139,7 @@ class Xendit extends Driver implements Inquirable, Refundable
             if ($e instanceof PurchaseFailedException) {
                 throw $e;
             }
-            throw new PurchaseFailedException('Xendit invoice creation failed: ' . $e->getMessage(), $e->getCode(), $e);
+            throw new PurchaseFailedException('Xendit invoice creation failed.', $e->getCode(), $e);
         }
     }
 
@@ -192,12 +190,18 @@ class Xendit extends Driver implements Inquirable, Refundable
                 throw new AmountMismatchException($this->createReceipt($result), 'Invoice amount mismatch.');
             }
 
+            $currency = $result['currency'] ?? null;
+
+            if ($currency !== null && $currency !== ($this->settings->currency ?? 'IDR')) {
+                throw new AmountMismatchException($this->createReceipt($result), 'Invoice currency mismatch.');
+            }
+
             return $this->createReceipt($result);
         } catch (Exception $e) {
             if ($e instanceof InvalidPaymentException) {
                 throw $e;
             }
-            throw new InvalidPaymentException('Xendit invoice verification failed: ' . $e->getMessage(), $e->getCode(), $e);
+            throw new InvalidPaymentException('Xendit invoice verification failed.', $e->getCode(), $e);
         }
     }
 
@@ -248,7 +252,7 @@ class Xendit extends Driver implements Inquirable, Refundable
             $response = $this->client->get('v2/invoices/' . rawurlencode((string) $invoiceId));
             $result = json_decode((string) $response->getBody(), true);
         } catch (GuzzleException $e) {
-            throw new InvalidPaymentException('Failed to get invoice: ' . $e->getMessage(), $e->getCode(), $e);
+            throw new InvalidPaymentException('Failed to get the invoice.', $e->getCode(), $e);
         }
 
         if (!is_array($result)) {
@@ -270,8 +274,9 @@ class Xendit extends Driver implements Inquirable, Refundable
      * Give the payment, or a part of it, back.
      *
      * The invoice needs the `payment_id` detail of the receipt: the gateway does not take the id of its invoice here.
-     * Set a `refundKey` detail, an own id for each refund, to find a refund without a clear answer again. The
-     * `refundReason` detail is one of the reasons of the gateway.
+     * Set a `refundKey` detail, an own id for each refund, to find a refund without a clear answer again at the gateway:
+     * its document does not tell that it takes the same id only once. The `refundReason` detail is one of the reasons of
+     * the gateway.
      *
      * A refund can stay pending: see `status` in the details of the receipt. Not every channel takes a partial one.
      *

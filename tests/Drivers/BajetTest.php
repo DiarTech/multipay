@@ -9,6 +9,7 @@ use ReflectionMethod;
 use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Drivers\Bajet\Bajet;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
@@ -304,6 +305,32 @@ class BajetTest extends DriverTestCase
         $this->fakeHttp($driver, [$this->auth(), $this->inquiryResponse(['finalStatus' => 'VERIFIED'])]);
         $this->expectException(PreviouslyVerifiedException::class);
         $driver->verify();
+    }
+
+    public function testAVerifiedPaymentOfAnotherAmountHasItsReceipt(): void
+    {
+        $driver = $this->bajet([], $this->invoice()->transactionId('ref-1'));
+        $this->fakeHttp($driver, [
+            $this->auth(),
+            $this->inquiryResponse(['finalStatus' => 'VERIFIED', 'amount' => 9000]),
+        ]);
+
+        try {
+            $driver->verify();
+            $this->fail('Another amount was accepted.');
+        } catch (AmountMismatchException $exception) {
+            $this->assertSame('ref-1', $exception->getReceipt()->getReferenceId());
+            $this->assertSame(9000, $exception->getReceipt()->getFacts()->amount);
+        }
+    }
+
+    public function testTheTimeLimitIsASetting(): void
+    {
+        foreach ([[[], 80], [['http' => ['timeout' => 5]], 5]] as [$settings, $timeout]) {
+            $client = (new \ReflectionProperty(Bajet::class, 'client'))->getValue($this->bajet($settings));
+
+            $this->assertSame($timeout, $client->getConfig('timeout'));
+        }
     }
 
     #[DataProvider('invalidVerifications')]

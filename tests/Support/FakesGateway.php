@@ -43,7 +43,7 @@ trait FakesGateway
         return (new Payment())
             ->via($driver)
             ->config($settings)
-            ->config('http', ['handler' => $stack, 'wsdl' => $settings['http']['wsdl'] ?? []])
+            ->config('http', ['handler' => $stack] + ($settings['http'] ?? []))
             ->request(new Request($callback, $callback));
     }
 

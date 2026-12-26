@@ -3,6 +3,7 @@
 namespace Shetabit\Multipay\Drivers\Yekpay;
 
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
@@ -128,6 +129,9 @@ class Yekpay extends Driver
     /**
      * Verify payment
      *
+     * The page does not tell in which of the two currencies the amount of the answer is. It is compared when both are the
+     * same one, or with the `checkAmount` setting. Without that, set the transaction id of the purchase on the invoice, or
+     * compare the `OrderNo` and the `Amount` of the receipt: the authority of the callback may be of another payment.
      *
      * @throws InvalidPaymentException
      * @throws \SoapFault
@@ -140,7 +144,7 @@ class Yekpay extends Driver
         $data = new stdClass();
 
         $data->merchantId = $this->settings->merchantId;
-        $data->authority = $this->invoice->getTransactionId() ?? $this->getRequest()->input('authority');
+        $data->authority = $this->invoice->getTransactionId() ?? $this->requireCallbackField('authority');
 
         $response = $this->read($client->verify($data));
 
@@ -154,7 +158,31 @@ class Yekpay extends Driver
             );
         }
 
-        return $this->createReceipt($response['Reference'])->detail($response);
+        $receipt = $this->createReceipt($response['Reference'])->detail($response);
+        $this->requireAmountOf($receipt, $response['Amount'] ?? null);
+
+        return $receipt;
+    }
+
+    /**
+     * Refuse a verified payment of another amount than the one of the invoice.
+     *
+     * @throws AmountMismatchException
+     */
+    private function requireAmountOf(Receipt $receipt, mixed $paid): void
+    {
+        $isSameCurrency = (int) $this->settings->fromCurrencyCode === (int) $this->settings->toCurrencyCode;
+        $expected = (float) $this->invoice->getAmount();
+
+        if ($paid === null || $expected <= 0 || !($this->settings->checkAmount ?? $isSameCurrency)) {
+            return;
+        }
+
+        $paid = is_scalar($paid) ? str_replace(',', '', (string) $paid) : '';
+
+        if (!is_numeric($paid) || round((float) $paid, 2) !== round($expected, 2)) {
+            throw new AmountMismatchException($receipt);
+        }
     }
 
     /**
