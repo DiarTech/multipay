@@ -149,6 +149,19 @@ class DigifyTest extends DriverTestCase
         $this->assertSame('merchant-order-1', $this->requestJson()['merchant_unique_id']);
     }
 
+    public function testTheOrderOfTheCallbackStaysOnePartOfTheUrl(): void
+    {
+        $this->fakeRequest(['order_uuid' => '../orders?x=1', 'merchant_order_id' => '1']);
+        $driver = $this->driver();
+        $this->fakeHttp($driver, [$this->jsonResponse(['is_paid' => true, 'status' => 9])]);
+
+        $driver->verify();
+
+        $this->assertRequestedUrl(
+            'https://api.digify.test/orders/api/v1/manager/..%2Forders%3Fx%3D1/verify/'
+        );
+    }
+
     public function testVerifyFallsBackToTheOrderUuidAsReferenceId(): void
     {
         $this->fakeRequest(['order_uuid' => 'order-1']);

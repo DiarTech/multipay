@@ -37,6 +37,15 @@ class Daracard extends Driver
             throw new PurchaseFailedException('The gateway gave no token for the payment.');
         }
 
+        $answer = json_decode($result['content'], true);
+
+        // the gateway tells a refusal with a successful http status too
+        if (is_array($answer) && empty($answer['ResultData']['PurchaseToken'])) {
+            $message = $answer['resultMessage'] ?? null;
+
+            $this->purchaseFailed(is_string($message) ? $message : 'The gateway gave no token for the payment.');
+        }
+
         $this->invoice->transactionId($result['content']);
 
         return $this->invoice->getTransactionId();

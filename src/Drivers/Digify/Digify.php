@@ -111,7 +111,7 @@ class Digify extends Driver
         }
 
         [$status, $body] = $this->post(
-            "/orders/api/v1/manager/{$orderUuid}/verify/",
+            '/orders/api/v1/manager/'.rawurlencode((string) $orderUuid).'/verify/',
             ['merchant_unique_id' => $this->getRequest()->input('merchant_order_id')]
         );
 

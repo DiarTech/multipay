@@ -101,6 +101,26 @@ class DaracardTest extends DriverTestCase
         $driver->amount(1000)->purchase();
     }
 
+    #[DataProvider('refusedPurchases')]
+    public function testPurchaseFailsWhenTheGatewayGivesNoToken(array $answer, string $message): void
+    {
+        $this->server->queue([$this->stubResponse($answer)]);
+        $driver = $this->driver();
+
+        $this->expectException(PurchaseFailedException::class);
+        $this->expectExceptionMessage($message);
+
+        $driver->amount(1000)->purchase();
+    }
+
+    public static function refusedPurchases(): array
+    {
+        return [
+            'with a message' => [['resultCode' => 5, 'resultMessage' => 'no terminal'], 'no terminal'],
+            'silent' => [['ResultData' => null], 'The gateway gave no token for the payment.'],
+        ];
+    }
+
     public function testPayRedirectsToTheGatewayWithThePurchaseToken(): void
     {
         $invoice = (new Invoice)->transactionId(json_encode(['ResultData' => ['PurchaseToken' => 'token-1']]));
