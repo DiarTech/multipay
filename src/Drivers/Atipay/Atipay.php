@@ -136,7 +136,9 @@ class Atipay extends Driver
             }
 
             // the callback has to be about the payment of the invoice
-            if ($transactionId !== '' && (string) $reservationNumber !== $transactionId) {
+            if ($transactionId !== ''
+                && (!is_scalar($reservationNumber) || (string) $reservationNumber !== $transactionId)
+            ) {
                 throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
             }
 

@@ -32,7 +32,13 @@ final class UnclearAnswerTest extends TestCase
      */
     private const array CALLBACKS = [
         'asanpardakht' => ['invoice' => '100'],
-        'atipay' => ['state' => 'OK', 'referenceNumber' => '100', 'maskedPan' => '6037', 'rrn' => '100'],
+        'atipay' => [
+            'state' => 'OK',
+            'referenceNumber' => '100',
+            'reservationNumber' => '100',
+            'maskedPan' => '6037',
+            'rrn' => '100',
+        ],
         'behpardakht' => ['ResCode' => '0', 'RefId' => '100', 'SaleOrderId' => '5', 'SaleReferenceId' => '100'],
         'aqayepardakht' => ['tracking_number' => '100', 'transid' => '100'],
         'bitpay' => ['trans_id' => '100', 'id_get' => '100'],
