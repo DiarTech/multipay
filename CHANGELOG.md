@@ -4,8 +4,72 @@ All Notable changes to `multipay` will be documented in this file.
 
 Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) principles.
 
-## Unreleased
+## Unreleased, in the DiarTech fork
 
+On top of 4.3.0. The namespace, the contracts and the default behaviour stay the ones of the original, except where this
+list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document of each gateway the drivers follow.
+
+### Before you upgrade
+- Catch `UnclearAnswer` before you cancel an order: a timeout or an error page is no refusal any more. Every new
+  exception extends `PurchaseFailedException`, `InvalidPaymentException` or `InvalidRefundException`, so what you catch
+  today still catches everything.
+- `verify()` throws an `AmountMismatchException`, which is an `InvalidPaymentException`, when the gateway tells another
+  amount than the one of the invoice. Many drivers did not compare them, so give `verify()` the amount of the order.
+- `verify()` refuses the callback of another payment than the one of the transaction id in more drivers: give it the
+  transaction id of the order.
+- The check of the certificates can not be switched off. The SOAP services and the gateways that did not check
+  the certificate check it now; give `http.verify` a certificate bundle if PHP does not know the one of your gateway.
+- **Behpardakht:** the gateway does not tell the order or the amount of a payment. Give `verify()` the `SaleOrderId`
+  detail of the purchase, or turn the `checkOrderId` setting on, so that nobody pays for an order with the payment of
+  another one.
+- **Saman, SEP and Sepehr:** the gateway verifies a payment more than once. Refuse a reference id that another order has.
+- **Saman:** `verify()` does not give a payment of another amount back by itself any more. The `reverseMismatch` setting
+  brings that back.
+- **Digipay:** the purchase keeps its providerId as the `purchaseProviderId` detail. Store it, and give it to `verify()`.
+  A refund request needs an id of its own, in `refundKey` or `providerId`.
+- The settings of a driver hold a closure in `http.handler`, so do not serialize a driver.
+- A log that writes the previous exceptions too may hold the url and a part of the answer of the gateway.
+
+### Added
+- Two contracts that tell the failures apart, for every step: `GatewayRefusal`, when the gateway clearly said no, and
+  `UnclearAnswer`, when nobody knows. Their exceptions are `PurchaseRefusedException`, `PaymentRefusedException` and
+  `RefundRefusedException`, and `UnclearPurchaseException`, `UnclearPaymentException` and `UnclearRefundException`. Only
+  a code that the document of the gateway explains counts as a refusal. `Payment` recognizes a lost, empty or broken
+  answer for the drivers of your own too.
+- `Receipt::getFacts()` and `Inquiry::getFacts()`: the amount and the fee in rials, the reference number, the masked
+  card, its hash and the time of the payment, by the same names for every driver.
+- The `http` setting, for all drivers or for one: the request options of Guzzle, and local copies of WSDL files. Every
+  driver uses it, also the ones that made their own cURL, SOAP or Guzzle client before.
+- `Feature::REVERSE` (`Reversible`, `reverse()`, `reversalMinutes()`): taking the whole payment back shortly after it was
+  made, apart from a refund. Asanpardakht, Behpardakht, Fanavacard, Irankish, Jibit, Nextpay, Pasargad, Payping, Pna,
+  Saman, SEP, Sepehr and Zarinpal have it.
+- `PreviouslyVerifiedException::getReceipt()`, for the gateways that tell a payment again; `AmountMismatchException` and
+  `SettlementFailedException`, with their receipts.
+- `inquiry()` for Asanpardakht, Behpardakht, Cryptomus, Irankish, Jibit, Pasargad, Paypal, Payping, Paystar, Pna,
+  Sepordeh, Skrill, Stripe, Toman, Vandar and Zibal.
+- `refund()` for Behpardakht, Cryptomus, Jibit, Paypal, Shepa, Skrill, Stripe, Vandar, Xendit and Zibal, in parts where
+  the gateway allows it.
+- `settle()` for Asanpardakht, Behpardakht and Pasargad, with an `autoSettle` setting that leaves the settlement to your
+  application, and `cancel()` for Toman.
+- The `irandargahv2` driver, for the second version of the services of IranDargah.
+- The `SaleOrderId`, `transId`, `refundKey` and other details that the features need are described in the notes on the
+  drivers of the readme.
+
+### Fixed
+- The drivers sort the codes of their gateways by the documents, and the exceptions carry the codes.
+- An answer that is missing, empty or no document does not cause a warning or a `TypeError` in a driver any more.
+- **Behpardakht:** a payment that is verified but not settled has a state of its own, and a payment that was accepted
+  before is never given back.
+- A payment that was verified before has its receipt in Aqayepardakht, Bajet, Behpardakht, Bitpay, Gooyapay, IranDargah,
+  Novinopay, Panapal, Pasargad, Pna, Sadad and Sepehr. Zibal tells it with `inquiry()`.
+- The description of a SOAP service is read with the proxy and the time limits of the application, and a service whose
+  description came over https is not called over http.
+
+### Not possible
+- A refund of Pasargad asks for the full number of the card, and the reversal of Sizpay and the inquiries of Novinopay,
+  Fanavacard, Aqayepardakht and Parspal are not documented far enough, so they were left out.
+
+## Unreleased
 ### Added
 - A test suite of 514 tests covering the payment manager, the invoice, the receipt, the redirection form, the event
   emitter, the request helper, the abstract driver, the driver configuration and **every driver of the package**.

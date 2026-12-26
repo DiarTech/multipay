@@ -131,6 +131,23 @@ Via Composer
 composer require shetabit/multipay
 ```
 
+This fork keeps the name and the namespace of the package, so it takes the place of the original. Tell Composer where it
+is, and which branch you want:
+
+```json
+{
+    "repositories": [
+        { "type": "vcs", "url": "https://github.com/DiarTech/multipay" }
+    ],
+    "require": {
+        "shetabit/multipay": "dev-diartech as 4.3.0"
+    }
+}
+```
+
+What it adds is on top of the [CHANGELOG](CHANGELOG.md), and [the gateways and their documents](docs/gateways.md) tells
+what every driver follows.
+
 ## Configure
 
 a. Copy `config/payment.php` into somewhere in your project. (you can also find it in `vendor/shetabit/multipay/config/payment.php` path).
@@ -160,6 +177,24 @@ Then fill the credentials for that gateway in the drivers array.
     ...
 ]
 ```
+
+The `http` key changes how the drivers reach their gateways: the time limits, a proxy, a certificate bundle, or a handler
+that logs or answers the requests. It takes the [request options of Guzzle](https://docs.guzzlephp.org/en/stable/request-options.html),
+at the top of the config for every driver, or in the settings of one driver, and SOAP gateways follow it too:
+
+```php
+'http' => [
+    'connect_timeout' => 10,
+    'timeout' => 30,
+    'proxy' => 'http://10.0.0.1:8080',
+    'verify' => '/path/to/ca-bundle.pem', // only when PHP does not know the certificate of the gateway
+    // read a local copy of the description of a SOAP service instead of the one at this address
+    'wsdl' => ['https://bpm.shaparak.ir/pgwchannel/services/pgw?wsdl' => '/path/to/pgw.wsdl'],
+],
+```
+
+The certificate of a gateway is always checked: a setting that switches the check off throws an
+`InvalidArgumentException`.
 
 c. Instantiate the `Payment` class and **pass configs to it** like the below:
 
@@ -366,6 +401,67 @@ catch them first to tell them apart:
   gateway is still verifying the payment and asks you to verify it again (payping), or the Nano network has not
   confirmed the payment yet (nano).
 
+##### What a failed step means
+
+`PurchaseFailedException` and `InvalidPaymentException` still catch every failure. Two contracts tell the failures apart,
+for the purchase, the verification, the refund and every other step alike:
+
+| What happened | The purchase throws | The verification and the features throw | A refund or a reversal throws |
+|---|---|---|---|
+| The gateway clearly said no, `GatewayRefusal` | `PurchaseRefusedException` | `PaymentRefusedException` | `RefundRefusedException` |
+| Nobody knows: no answer, an error page, a gateway out of order, `UnclearAnswer` | `UnclearPurchaseException` | `UnclearPaymentException` | `UnclearRefundException` |
+| It failed in another way, like a wrong setting or a code its document does not have | `PurchaseFailedException` | `InvalidPaymentException` | `InvalidRefundException` |
+
+Only cancel an order for a `GatewayRefusal`. After anything else the money may have moved: keep the order open, and ask
+again.
+
+```php
+use Shetabit\Multipay\Contracts\GatewayRefusal;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Exceptions\SettlementFailedException;
+
+try {
+    $receipt = $payment->amount(1000)->transactionId($transactionId)->verify();
+} catch (PreviouslyVerifiedException $exception) {
+    // The payment was verified before. The receipt is null when the gateway does not tell it again.
+    $receipt = $exception->getReceipt();
+} catch (SettlementFailedException $exception) {
+    // The payment is verified, but the gateway did not settle it: call settle() again later.
+    $receipt = $exception->getReceipt();
+} catch (AmountMismatchException $exception) {
+    // The payer paid another amount. The receipt tells which payment to look into.
+    $receipt = $exception->getReceipt();
+} catch (InvalidPaymentException $exception) {
+    if ($exception instanceof GatewayRefusal) {
+        // The payment was not made: the order can be canceled.
+    }
+
+    // Nobody knows yet: keep the order open, and verify again later.
+}
+```
+
+Do not take the receipt of a repeated payment for the payment of an order before you made sure that no other order has its
+reference id.
+
+##### The facts of a payment
+
+`getFacts()` of a receipt, and of an inquiry, tells the payment by the same names for every driver. A fact that the
+gateway did not tell is null.
+
+```php
+$facts = $receipt->getFacts();
+
+$facts->amount;           // in rials
+$facts->referenceNumber;  // the number of the payment in the banking network
+$facts->cardNumber;       // masked
+$facts->cardHash;
+$facts->fee;              // in rials
+$facts->paidAt;           // a CarbonImmutable
+$facts->cardFromCallback; // true when the card came with the browser of the payer, who can change it
+```
+
 #### Long-running applications
 
 RoadRunner, Swoole, FrankenPHP in worker mode and Laravel Octane handle many requests in the same PHP process. The
@@ -397,11 +493,12 @@ same name.
 
 | Feature | `Payment` method | Contract | What it does | Drivers |
 |---|---|---|---|---|
-| `Feature::INQUIRY` | `inquiry(): Inquiry` | `Inquirable` | Asks the gateway for the state of the payment, without changing it. | bajet, snapppay, torobpay, xendit, zarinpal |
+| `Feature::INQUIRY` | `inquiry(): Inquiry` | `Inquirable` | Asks the gateway for the state of the payment, without changing it. | asanpardakht, bajet, behpardakht, cryptomus, irandargahv2, irankish, jibit, pasargad, paypal, payping, paystar, pna, sepordeh, skrill, snapppay, stripe, toman, torobpay, vandar, xendit, zarinpal, zibal |
 | `Feature::CHECK_ELIGIBILITY` | `checkEligibility(): Eligibility` | `EligibilityCheckable` | Asks the gateway, before the purchase, whether the amount of the invoice can be paid with it. | snapppay, torobpay |
-| `Feature::SETTLE` | `settle(): ReceiptInterface` | `Settleable` | Settles a verified payment, for the gateways that do not finish a payment without it, for example once its goods are delivered. | digipay, snapppay, torobpay |
-| `Feature::CANCEL` | `cancel(): ReceiptInterface` | `Cancelable` | Cancels the whole payment. | asanpardakht, snapppay, torobpay |
-| `Feature::REFUND` | `refund(int\|float\|null $amount = null): ReceiptInterface` | `Refundable` | Gives the given amount of a payment back to the payer, or its whole amount when none is given. A gateway that can only give the whole amount back refuses any other amount: `supportsPartialRefunds()` tells whether the driver can give a part back. | asanpardakht, digipay, snapppay, torobpay, zarinpal |
+| `Feature::SETTLE` | `settle(): ReceiptInterface` | `Settleable` | Settles a verified payment, for the gateways that do not finish a payment without it, for example once its goods are delivered. | asanpardakht, behpardakht, digipay, pasargad, snapppay, torobpay |
+| `Feature::CANCEL` | `cancel(): ReceiptInterface` | `Cancelable` | Cancels the whole payment. | asanpardakht, snapppay, toman, torobpay |
+| `Feature::REFUND` | `refund(int\|float\|null $amount = null): ReceiptInterface` | `Refundable` | Gives the given amount of a payment back to the payer, or its whole amount when none is given. A gateway that can only give the whole amount back refuses any other amount: `supportsPartialRefunds()` tells whether the driver can give a part back. | asanpardakht, behpardakht, cryptomus, digipay, irandargahv2, jibit, paypal, shepa, skrill, snapppay, stripe, torobpay, vandar, xendit, zarinpal, zibal |
+| `Feature::REVERSE` | `reverse(): ReceiptInterface` | `Reversible` | Takes the whole payment back shortly after it was made, before its money moves. `reversalMinutes()` tells for how long, or null when the document of the gateway does not. | asanpardakht, behpardakht, fanavacard, irankish, jibit, nextpay, pasargad, payping, pna, saman, sep, sepehr, zarinpal |
 | `Feature::UPDATE` | `update(): ReceiptInterface` | `Updatable` | Sends the changed order of a settled payment to the gateway, for example after the payer returned an item. | snapppay, torobpay |
 
 ##### Check a feature before you use it
@@ -503,19 +600,49 @@ in its details.
 
 ##### Notes on the drivers
 
-- **asanpardakht**: `verify()` settles the payment already. `refund()` and `cancel()` use the reference id, which is
+[The gateways and their documents](docs/gateways.md) tells the time limits of every gateway. `verify()` keeps the
+details a feature needs on the receipt: store them with the order, and give them back with `detail()`.
+
+- **behpardakht**: `verify()` settles the payment, and gives it back when the gateway clearly refuses to settle it: the
+  `autoSettle` and `reverseUnsettled` settings switch that off. The features use the transaction id, and the
+  `SaleOrderId` detail with the reference id. **Give the `SaleOrderId` detail of the purchase to `verify()`, or turn
+  `checkOrderId` on**: the gateway does not tell the amount or the order of a payment, so without it a payer can come
+  back with the payment of another, cheaper order. The `orderChecked` detail of the receipt tells whether it was
+  checked.
+- **saman**, **sep** and **sepehr**: the gateway verifies the same payment more than once, and does not tell its order.
+  Refuse a reference id (`digitalreceipt` for sepehr) that another order of yours has already.
+- **saman**: `reverseMismatch` gives a payment of another amount back by itself. Leave it off unless you checked that the
+  reference id is new.
+- **pasargad**: `verify()` confirms the payment, and a confirmed payment can not be reversed. With `autoSettle` off,
+  call `settle()` or `reverse()` yourself. Both need the `urlId` detail of the receipt.
+- **payping**: `reverse()` needs a purchase that was made with the `isReversible` setting on.
+- **sepehr**: `reverse()` needs the `digitalreceipt` detail; **irankish** the `systemTraceAuditNumber` detail and the
+  reference id; **fanavacard** the `RefNum` detail.
+- **zibal**: `refund()` needs the `accessToken` and the `refundAccountId` of the platform. **vandar**: the `business`,
+  the `accessToken` and the `transId` detail. **shepa**: the `transaction_id` detail.
+- **irandargahv2**: the second version of the services of IranDargah, with a token. Its refund may still wait at the
+  gateway, which the `pending` detail tells.
+- **stripe** refunds by the reference id, and **paypal** by the `captureId` detail of the receipt. **xendit** needs the `payment_id` detail, and takes the reason from `refundReason`. **cryptomus** needs the
+  address of the payer in `refundAddress`.
+- A driver with a `refundKey` detail sends it as the id of the refund, so that the gateway makes one refund of a request
+  that is repeated. Give every refund a key of its own, store it before you ask, and repeat an unclear refund with the
+  same key.
+- **asanpardakht**: `verify()` settles the payment already, unless the `autoSettle` setting is off. `refund()` and `cancel()` use the reference id, which is
   the `payGateTranID` of the gateway. `refund()` reverses the whole payment, so it takes no other amount.
 - **bajet**: `inquiry()` uses the transaction id, and does not settle the payment.
 - **digipay**: the purchase needs the mobile number of the payer in the `phone`, `cellphone` or `mobile` detail. The
-  `providerId` detail sets the providerId of the purchase, which is the uuid of the invoice without it. `verify()`
-  sends the `providerId` detail with the tracking code of the callback, or the providerId of the callback when there
-  is no such detail. It needs the amount of the invoice: a callback of another amount is not verified, so Digipay
+  `providerId` detail sets the providerId of the purchase, which is the uuid of the invoice without it, and the
+  purchase keeps it as the `purchaseProviderId` detail of the invoice: store it, and give it back to `verify()`, which
+  sends the providerId of the callback without it. It needs the amount of the invoice: a callback of another amount is not verified, so Digipay
   reverses its payment after 3 minutes, and an answer of another amount throws too, although Digipay verified that
   payment, which then has to be refunded. The features use the reference id (the tracking code) and need the `type`
   detail, the type of the ticket that the gateway sends to your callback: `$payment->detail('type', $type)`.
-  `refund()` without an amount reverses the purchase, which gives its whole amount back, and sends the `providerId`
-  detail, or the transaction id when there is no such detail. `refund()` with an amount sends a refund request for it,
-  and needs the `providerId` detail: an id of its own for the refund, not the providerId of the purchase. `settle()`
+  `refund()` without an amount reverses the purchase, which gives its whole amount back, and sends the
+  `purchaseProviderId` detail, or the `providerId` one, or the transaction id. The page of Digipay does not have this
+  reverse any more: with `reverseWholeRefund` off, a refund request gives the whole amount back. `refund()` with an
+  amount sends a refund request for it, and needs a `refundKey` detail (or a `providerId` one): an id of its own for
+  every refund, not the providerId of the purchase. The `refundType` detail tells another type than the one of the
+  ticket. `settle()`
   tells Digipay that the goods were delivered: it also needs the `invoiceNumber`, `deliveryDate` and `products`
   details, and works for tickets of type 5 and 13 only. `deliveryDate` is a `DateTimeInterface`, or a `Y-m-d` date
   that takes the time of the request; Digipay gets it in epoch milliseconds.

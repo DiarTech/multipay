@@ -24,6 +24,22 @@ return [
     | it in the map array too.
     |
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Http client
+    |--------------------------------------------------------------------------
+    |
+    | How the drivers reach their gateways: request options of Guzzle. A driver takes an http key in its own settings
+    | too. The check of the certificates can not be switched off.
+    |
+    */
+    // 'http' => [
+    //     'connect_timeout' => 10,
+    //     'timeout' => 30,
+    //     'proxy' => '',
+    //     'verify' => '/path/to/ca-bundle.pem',
+    // ],
+
     'drivers' => [
         'bajet' => [
             'apiUrl' => 'https://jetpay.mybajet.ir',
