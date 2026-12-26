@@ -38,6 +38,36 @@ class SepehrServicesTest extends ServiceTestCase
         $this->assertTrue($receipt->getFacts()->cardFromCallback);
     }
 
+    public function testAReceiptWithoutAReferenceNumberHasTheDigitalReceipt(): void
+    {
+        foreach ([null, '', ['333']] as $number) {
+            $receipt = $this->paymentWith('sepehr', [
+                $this->answer(['Status' => 'Ok', 'ReturnId' => '10000']),
+            ], [], ['rrn' => $number] + self::CALLBACK)->amount(1000)->verify();
+
+            $this->assertSame('receipt-1', $receipt->getReferenceId());
+            $this->assertNull($receipt->getFacts()->referenceNumber);
+        }
+    }
+
+    #[DataProvider('oddCallbacks')]
+    public function testAnOddCallbackIsNotAskedAbout(array $callback): void
+    {
+        $payment = $this->paymentWith('sepehr', [], [], $callback + self::CALLBACK)->amount(1000);
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+        $this->assertSame([], $this->sent);
+    }
+
+    public static function oddCallbacks(): array
+    {
+        return [
+            'a list as the code' => [['respcode' => ['0']]],
+            'no digital receipt' => [['digitalreceipt' => null]],
+            'a list as the digital receipt' => [['digitalreceipt' => ['receipt-1']]],
+        ];
+    }
+
     public function testAPaymentThatWasVerifiedBeforeHasItsReceipt(): void
     {
         $payment = $this->paymentWith('sepehr', [

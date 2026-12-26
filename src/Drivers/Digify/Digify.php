@@ -103,6 +103,13 @@ class Digify extends Driver
             throw new InvalidPaymentException('order_uuid ارسال نشده است');
         }
 
+        // it comes with the browser of the payer, and has to be the order of the invoice
+        $transactionId = (string) $this->invoice->getTransactionId();
+
+        if (!is_scalar($orderUuid) || ($transactionId !== '' && (string) $orderUuid !== $transactionId)) {
+            throw new InvalidPaymentException('سفارش بازگشتی از درگاه، سفارش این صورتحساب نیست');
+        }
+
         [$status, $body] = $this->post(
             "/orders/api/v1/manager/{$orderUuid}/verify/",
             ['merchant_unique_id' => $this->getRequest()->input('merchant_order_id')]

@@ -297,6 +297,10 @@ class Zibal extends Driver implements Inquirable, Refundable
 
         if ($amount !== null) {
             $data['amount'] = (int) round((float) $this->convertAmountToRial($amount));
+
+            if ($data['amount'] <= 0) {
+                throw new InvalidRefundException('The amount to refund must be greater than zero.');
+            }
         }
 
         if (is_string($description = $this->invoice->getDetail('refundDescription'))) {

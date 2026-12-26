@@ -142,8 +142,8 @@ class SEP extends Driver implements Reversible
     }
 
     /**
-     * Verify payment
-     *
+     * Verify payment, which the gateway accepts again for a payment that was verified before, without telling its order: a
+     * reference id must not pay for two orders of the same amount, so refuse one that is in use.
      *
      * @throws InvalidPaymentException
      */
@@ -154,14 +154,14 @@ class SEP extends Driver implements Reversible
             throw new InvalidPaymentException($this->translateStatus($status), $status);
         }
 
-        $data = [
-            'RefNum' => $this->getRequest()->input('RefNum'),
-            'TerminalNumber' => $this->settings->terminalId,
-        ];
-
         if ($this->invoice->getTransactionId() !== $this->getRequest()->input('Token')) {
             $this->notVerified(-108);
         }
+
+        $data = [
+            'RefNum' => $this->requireCallbackField('RefNum'),
+            'TerminalNumber' => $this->settings->terminalId,
+        ];
 
         $responseData = $this->operate(self::VERIFICATION_URL, $data, InvalidPaymentException::class);
         $resultCode = $responseData['ResultCode'];
@@ -209,6 +209,9 @@ class SEP extends Driver implements Reversible
 
     /**
      * Take the whole verified payment back, within 50 minutes of it.
+     *
+     * The gateway has a code for a repeated request too, without telling what became of the first one: it is no clear
+     * answer.
      *
      * The invoice needs the reference id of the receipt.
      *

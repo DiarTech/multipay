@@ -172,6 +172,10 @@ class Shepa extends Driver implements Refundable
             throw new InvalidRefundException('The "transaction_id" of the receipt is missing.');
         }
 
+        if ($this->getInvoiceAmount() <= 0) {
+            throw new InvalidRefundException('The amount of the refund is missing.');
+        }
+
         $body = $this->fields($this->ask('POST', $this->buildUrl(self::REFUND_URL), ['json' => [
             'api' => $this->settings->merchantId,
             'amount' => $this->getInvoiceAmount(),

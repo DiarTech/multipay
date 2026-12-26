@@ -185,6 +185,8 @@ class Sadad extends Driver
         $resCode = $this->getRequest()->input('ResCode');
 
         if ($resCode != 0) {
+            $resCode = is_scalar($resCode) ? (string) $resCode : '';
+
             throw new InvalidPaymentException($this->translateStatus($resCode), (int) $resCode);
         }
 

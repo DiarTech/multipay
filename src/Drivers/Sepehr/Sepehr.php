@@ -111,6 +111,8 @@ class Sepehr extends Driver implements Reversible
     /**
      * Verify payment
      *
+     * The gateway does not tell the order of a payment, not even of one that was verified before: a `digitalreceipt` must
+     * not pay for two orders of the same amount, so refuse one that is in use, as the guide asks.
      *
      * @throws InvalidPaymentException
      *
@@ -120,26 +122,29 @@ class Sepehr extends Driver implements Reversible
         $responseCode = $this->getRequest()->input('respcode');
 
         if ($responseCode != 0) {
-            $this->notVerified($responseCode);
+            $this->notVerified(is_scalar($responseCode) ? $responseCode : null);
         }
 
+        $digitalReceipt = $this->requireCallbackField('digitalreceipt');
+        $rrn = $this->getRequest()->input('rrn');
+
         $response = $this->post($this->settings->apiVerificationUrl, [
-            'digitalreceipt' => $this->getRequest()->input('digitalreceipt'),
+            'digitalreceipt' => $digitalReceipt,
             'Tid' => $this->settings->terminalId,
         ], InvalidPaymentException::class);
 
         $status = $response->Status ?? null;
 
         if ($status === 'Ok' || $status === 'Duplicate') {
-            $receipt = $this->createReceipt($this->getRequest()->input('rrn') ?? '');
+            $receipt = $this->createReceipt(is_scalar($rrn) && (string) $rrn !== '' ? (string) $rrn : $digitalReceipt);
             $receipt->detail([
-                'digitalreceipt' => $this->getRequest()->input('digitalreceipt'),
+                'digitalreceipt' => $digitalReceipt,
                 'tracenumber' => $this->getRequest()->input('tracenumber'),
                 'cardnumber' => $this->getRequest()->input('cardnumber'),
             ]);
             $receipt->withFacts(PaymentFacts::read(
                 amount: $response->ReturnId ?? null,
-                referenceNumber: $this->getRequest()->input('rrn'),
+                referenceNumber: $rrn,
                 cardNumber: $this->getRequest()->input('cardnumber'),
                 cardFromCallback: true,
             ));

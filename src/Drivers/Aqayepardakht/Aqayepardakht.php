@@ -110,7 +110,7 @@ class Aqayepardakht extends Driver
     {
         $tracking_number = $this->getRequest()->post('tracking_number');
         $transid = $this->getRequest()->post('transid');
-        if ($tracking_number === null || $tracking_number === ''|| $transid === ''|| $transid === null) {
+        if (!is_scalar($tracking_number) || $tracking_number === '' || $transid === '' || $transid === null) {
             $this->notVerified('پرداخت ناموفق.');
         }
 

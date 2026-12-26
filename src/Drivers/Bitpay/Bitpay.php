@@ -112,7 +112,6 @@ class Bitpay extends Driver
      */
     public function verify(): ReceiptInterface
     {
-        $trans_id = $this->getRequest()->get('trans_id');
         $id_get = $this->getRequest()->get('id_get');
         $transactionId = (string) $this->invoice->getTransactionId();
 
@@ -120,6 +119,8 @@ class Bitpay extends Driver
         if ($transactionId !== '' && (!is_scalar($id_get) || (string) $id_get !== $transactionId)) {
             throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
         }
+
+        $trans_id = $this->requireCallbackField('trans_id');
 
         $result = json_decode($this->post(self::VERIFICATION_URL, [
             'api' => $this->settings->api_token,
