@@ -60,7 +60,7 @@ class SkrillServicesTest extends ServiceTestCase
         $receipt = $this->payment([
             self::PREPARED,
             '<?xml version="1.0"?><response><mb_amount>4</mb_amount><status>2</status></response>',
-        ])->referenceId('333')->refund(4);
+        ])->referenceId('333')->detail(['currency' => 'EUR', 'mb_currency' => 'EUR'])->refund(4);
 
         $this->assertSame('333', $receipt->getReferenceId());
         $this->assertSame('2', $receipt->getDetail('status'));
@@ -77,6 +77,38 @@ class SkrillServicesTest extends ServiceTestCase
             'amount' => '4',
         ], $prepare);
         $this->assertSame(['action' => 'refund', 'sid' => 'session-1'], $refund);
+    }
+
+    #[DataProvider('currencies')]
+    public function testAPartIsOnlyRefundedInTheCurrencyOfTheAccount(string $answer, bool $isRefunded): void
+    {
+        $payment = $this->payment([
+            $answer,
+            self::PREPARED,
+            '<?xml version="1.0"?><response><status>2</status></response>',
+        ]);
+
+        if ($isRefunded) {
+            $this->assertSame('2', $payment->refund(4)->getDetail('status'));
+            $this->assertCount(3, $this->sent);
+
+            return;
+        }
+
+        // the plain text of the lookup is no clear answer for a refund
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->refund(4));
+        $this->assertCount(1, $this->sent, 'nothing is refunded');
+        $this->assertStringNotContainsString('refund', $this->sentUrl());
+    }
+
+    public static function currencies(): array
+    {
+        return [
+            'the same' => [self::transaction('2').'&mb_currency=EUR', true],
+            'another one' => [self::transaction('2').'&mb_currency=USD', false],
+            'not told' => [self::transaction('2'), false],
+            'not known' => ["403\t\tNot found", false],
+        ];
     }
 
     /**

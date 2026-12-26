@@ -215,8 +215,9 @@ class Skrill extends Driver implements Inquirable, Refundable
      * Give the payment, or a part of it, back.
      *
      * The gateway takes the amount of a part in the currency of the account of the merchant, whatever the currency of
-     * the payment was. The refunds have to be turned on for the account, with the password and the IP address of the
-     * merchant query interface.
+     * the payment was, so a part is only given back when both are the same. They are the `mb_currency` and the `currency`
+     * detail of the receipt; the gateway is asked for them when the invoice does not have both. The refunds have to be
+     * turned on for the account, with the password and the IP address of the merchant query interface.
      *
      * A refund can stay pending: see `status` in the details of the receipt, `2` once it is processed.
      *
@@ -228,6 +229,7 @@ class Skrill extends Driver implements Inquirable, Refundable
         $form = ['transaction_id' => $transactionId];
 
         if ($amount !== null) {
+            $this->requireCurrencyOfTheAccount($transactionId);
             $form['amount'] = $this->formatAmount($amount);
         }
 
@@ -255,6 +257,36 @@ class Skrill extends Driver implements Inquirable, Refundable
     public static function supportsPartialRefunds(): bool
     {
         return true;
+    }
+
+    /**
+     * Refuse to refund a part of a payment whose currency is not the one of the account of the merchant.
+     *
+     * @throws InvalidRefundException
+     */
+    private function requireCurrencyOfTheAccount(string $transactionId): void
+    {
+        $payment = $this->invoice->getDetails();
+
+        if (!isset($payment['mb_currency'], $payment['currency'])) {
+            try {
+                $payment = $this->transaction($transactionId);
+            } catch (InvalidPaymentException $exception) {
+                throw new InvalidRefundException(
+                    'The currency of the payment is not known, so nothing was refunded.',
+                    $exception->getCode(),
+                    $exception
+                );
+            }
+        }
+
+        if (!isset($payment['mb_currency'], $payment['currency'])
+            || $payment['mb_currency'] !== $payment['currency']
+        ) {
+            throw new InvalidRefundException(
+                'The gateway takes the amount in the currency of the account, which is not the one of the payment.'
+            );
+        }
     }
 
     /**
