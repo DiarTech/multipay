@@ -95,10 +95,14 @@ class SamanTest extends DriverTestCase
         }
     }
 
-    public function testVerifyReversesAPaymentOfAnotherAmount(): void
+    public function testVerifyReversesAPaymentOfAnotherAmountWhenItIsSetTo(): void
     {
         $this->fakeRequest(['ResNum' => 'order-1', 'RefNum' => 'ref-1']);
-        $driver = $this->samanWith(['VerifyTransaction' => 5000], new Invoice()->transactionId('order-1'));
+        $driver = $this->samanWith(
+            ['VerifyTransaction' => 5000],
+            new Invoice()->transactionId('order-1'),
+            ['reverseMismatch' => true]
+        );
         $settings = $this->settings();
 
         try {
@@ -116,7 +120,7 @@ class SamanTest extends DriverTestCase
     /**
      * A saman driver whose soap client answers each method with the given value.
      */
-    private function samanWith(array $answers, Invoice $invoice = new Invoice()): Saman
+    private function samanWith(array $answers, Invoice $invoice = new Invoice(), array $settings = []): Saman
     {
         $soap = new class ($answers, $this->soapCalls) extends SoapClient {
             public function __construct(private array $answers, private array &$calls)
@@ -132,7 +136,7 @@ class SamanTest extends DriverTestCase
             }
         };
 
-        $driver = new class ($invoice, $this->settings()) extends Saman {
+        $driver = new class ($invoice, $settings + $this->settings()) extends Saman {
             public SoapClient $soap;
 
             protected function soapClient(string $wsdl): SoapClient

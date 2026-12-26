@@ -124,8 +124,11 @@ class Saman extends Driver implements Reversible
     }
 
     /**
-     * Verify payment
+     * Verify payment, which the gateway accepts again for a payment that was verified before: a reference id must not pay
+     * for two orders, so refuse one that is in use.
      *
+     * It does not give a payment of another amount back, unless the `reverseMismatch` setting is on: the payer brings the
+     * reference id, and could have the payment of another order given back, after its delivery.
      *
      * @throws InvalidPaymentException
      * @throws \SoapFault
@@ -144,7 +147,7 @@ class Saman extends Driver implements Reversible
         }
 
         $data = [
-            'RefNum' => $this->getRequest()->input('RefNum'),
+            'RefNum' => $this->requireCallbackField('RefNum'),
             'merchantId' => $this->settings->merchantId,
             'password' => $this->settings->password,
         ];
@@ -173,15 +176,19 @@ class Saman extends Driver implements Reversible
             cardFromCallback: true,
         ));
 
-        // the gateway leaves comparing the amount to the merchant, who has to give the whole sum back
-        if ($verifiedAmount !== (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()))) {
-            try {
-                $soap->reverseTransaction1($data['RefNum'], $data['merchantId'], $data['password'], $verifiedAmount);
-            } catch (SoapFault) {
-                // the payment is still one of another amount, and the receipt tells which one to look into
+        // the gateway leaves comparing the amount to the merchant
+        try {
+            $this->requireExactAmount($receipt, $this->translateResult(-100), -100);
+        } catch (AmountMismatchException $exception) {
+            if ($this->settings->reverseMismatch ?? false) {
+                try {
+                    $soap->reverseTransaction1($data['RefNum'], $data['merchantId'], $data['password'], $verifiedAmount);
+                } catch (SoapFault) {
+                    // it is still a payment of another amount, and the receipt tells which one to look into
+                }
             }
 
-            throw new AmountMismatchException($receipt, $this->translateResult(-100), -100);
+            throw $exception;
         }
 
         return $receipt;

@@ -90,9 +90,9 @@ class SamanServicesTest extends ServiceTestCase
     }
 
     #[DataProvider('reversalResults')]
-    public function testAPaymentOfAnotherAmountIsGivenBack(string|\Throwable $reversal): void
+    public function testAPaymentOfAnotherAmountIsGivenBackWhenItIsSetTo(string|\Throwable $reversal): void
     {
-        $payment = $this->payment(['9000', $reversal]);
+        $payment = $this->payment(['9000', $reversal], ['reverseMismatch' => true]);
         $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
 
         $this->assertInstanceOf(AmountMismatchException::class, $exception);
@@ -100,6 +100,16 @@ class SamanServicesTest extends ServiceTestCase
         $this->assertSame(9000, $exception->getReceipt()->getFacts()->amount);
         $this->assertStringContainsString('reverseTransaction1', $this->sentBody(1));
         $this->assertStringContainsString('9000', $this->sentBody(1));
+    }
+
+    public function testAPaymentOfAnotherAmountIsNotGivenBackByItself(): void
+    {
+        $payment = $this->payment(['9000']);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        // the reference id may be the one of another order, whose payment has to stay
+        $this->assertInstanceOf(AmountMismatchException::class, $exception);
+        $this->assertCount(1, $this->sent);
     }
 
     public static function reversalResults(): array

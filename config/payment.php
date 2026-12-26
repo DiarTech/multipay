@@ -286,6 +286,9 @@ return [
             'merchantId' => '',
             'username' => null, // of the reversal; the merchantId when null
             'password' => '',
+            // Give a payment of another amount back by itself. The payer brings its reference id, so a forged callback can
+            // have the payment of an order that was delivered given back.
+            'reverseMismatch' => false,
             'callbackUrl' => '',
             'description' => 'payment using saman',
             'currency' => IranCurrency::TOMAN,
