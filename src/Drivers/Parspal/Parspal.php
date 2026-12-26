@@ -6,18 +6,44 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 use chillerlan\SimpleCache\CacheOptions;
 use chillerlan\SimpleCache\FileCache;
 use Psr\SimpleCache\CacheInterface;
 
+/**
+ * Parspal, with the states and errors of its help centre, read on 2026-12-26. The reference of its fields could not be
+ * read, so the fields are the ones the driver always had.
+ *
+ * @see https://parspal.com/helpcenter/merchants/error-codes
+ */
 class Parspal extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The payment was verified before.
+     */
+    private const string PREVIOUSLY_VERIFIED = 'VERIFIED';
+
+    /**
+     * The errors of a purchase the gateway does not take: its amount, or the card or mobile number of the payer.
+     */
+    private const array PURCHASE_REFUSALS = ['INVALID_AMOUNT', 'INVALID_CARD_NUMBER', 'INVALID_PAYER_MOBILE'];
+
+    private const array PAYMENT_REFUSALS = ['FAILED'];
+
+    /**
+     * The errors of a gateway that is out of order.
+     */
+    private const array UNCLEAR_ERRORS = ['SERVICE_NOT_AVAILABLE', 'UNKNOWN_ERROR'];
 
     public const string PURCHASE_URL = '/v1/payment/request';
     public const string VERIFICATION_URL = '/v1/payment/verify';
@@ -89,23 +115,13 @@ class Parspal extends Driver
             ],
         ];
 
-        $response = $this->client->request(
-            'POST',
-            $this->getPurchaseUrl(),
-            [
-                'headers' => [
-                    'ApiKey' => $this->settings->merchantId,
-                    'Content-Type' => 'application/json',
-                ],
-                'json' => $data,
-                'http_errors' => false,
-            ]
-        );
+        $body = $this->send($this->getPurchaseUrl(), $data, PurchaseFailedException::class);
 
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        if ($body['status'] !== self::PAYMENT_PURCHASE_STATUS_OK) {
-            throw new PurchaseFailedException($body['message'], $body['error_code'] ?? 0);
+        if (($body['status'] ?? null) !== self::PAYMENT_PURCHASE_STATUS_OK
+            || empty($body['payment_id'])
+            || empty($body['link'])
+        ) {
+            throw $this->failed(PurchaseFailedException::class, $body, self::PURCHASE_REFUSALS);
         }
 
         $this->invoice->transactionId($body['payment_id']);
@@ -129,6 +145,8 @@ class Parspal extends Driver
     /**
      * Verify payment
      *
+     * The `receipt_number` comes with the browser of the payer, and the gateway is only asked about it and the amount:
+     * take each one only once.
      *
      * @throws InvalidPaymentException
      */
@@ -138,7 +156,13 @@ class Parspal extends Driver
         $paymentReceiptNumber = $this->getRequest()->input('receipt_number');
 
         if ($paymentStatusCode != 100) {
-            throw new InvalidPaymentException($this->translateStatus($paymentStatusCode), $paymentStatusCode);
+            $paymentStatusCode = is_numeric($paymentStatusCode) ? (int) $paymentStatusCode : null;
+
+            throw new InvalidPaymentException($this->translateStatus($paymentStatusCode), (int) $paymentStatusCode);
+        }
+
+        if (!is_scalar($paymentReceiptNumber) || (string) $paymentReceiptNumber === '') {
+            throw new InvalidPaymentException('The receipt number of the payment is missing.');
         }
 
         $data = [
@@ -146,34 +170,72 @@ class Parspal extends Driver
             'receipt_number' => $paymentReceiptNumber,
         ];
 
-        $response = $this->client->request(
-            'POST',
-            $this->getVerificationUrl(),
-            [
-                'headers' => [
-                    'ApiKey' => $this->settings->merchantId,
-                    'Content-Type' => 'application/json',
-                ],
-                'json' => $data,
-                'http_errors' => false,
-            ]
-        );
+        $body = $this->send($this->getVerificationUrl(), $data, InvalidPaymentException::class);
+        $status = $body['status'] ?? null;
 
-        $body = json_decode($response->getBody()->getContents(), true);
+        if ($status === self::PREVIOUSLY_VERIFIED) {
+            throw new PreviouslyVerifiedException($this->messageOf($body));
+        }
 
-        if ($body['status'] !== self::PAYMENT_VERIFY_STATUS_OK) {
-            throw new InvalidPaymentException($body['message'], $body['error_code'] ?? 0);
+        if ($status !== self::PAYMENT_VERIFY_STATUS_OK) {
+            throw $this->failed(InvalidPaymentException::class, $body, self::PAYMENT_REFUSALS);
         }
 
         $receipt =  $this->createReceipt($paymentReceiptNumber);
 
         $receipt->detail([
-            'id' => $body['id'],
-            'paid_amount' => $body['paid_amount'],
-            'message' => $body['message'],
+            'id' => $body['id'] ?? null,
+            'paid_amount' => $body['paid_amount'] ?? null,
+            'message' => $body['message'] ?? null,
         ]);
 
         return $receipt;
+    }
+
+    /**
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     *
+     * @return array<array-key, mixed>
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $url, array $data, string $exception): array
+    {
+        return $this->fields($this->ask('POST', $url, [
+            'headers' => ['ApiKey' => $this->settings->merchantId],
+            'json' => $data,
+        ], $exception));
+    }
+
+    /**
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     * @param array<array-key, mixed>                                       $body
+     * @param list<string>                                                  $refusals
+     */
+    private function failed(
+        string $exception,
+        array $body,
+        array $refusals
+    ): PurchaseFailedException|InvalidPaymentException {
+        $error = $body['error_code'] ?? null;
+
+        return $this->failure(
+            $exception,
+            $this->messageOf($body),
+            is_scalar($error) && (string) $error !== '' ? (string) $error : (string) ($body['status'] ?? ''),
+            $refusals,
+            self::UNCLEAR_ERRORS
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    private function messageOf(array $body): string
+    {
+        $message = $body['message'] ?? null;
+
+        return is_string($message) && $message !== '' ? $message : $this->translateStatus(null);
     }
 
     /**
@@ -245,6 +307,6 @@ class Parspal extends Driver
 
         $unknownError = 'خطای ناشناخته رخ داده است. در صورت کسر مبلغ از حساب حداکثر پس از 72 ساعت به حسابتان برمیگردد';
 
-        return array_key_exists($status, $translations) ? $translations[$status] : $unknownError;
+        return $translations[(string) $status] ?? $unknownError;
     }
 }
