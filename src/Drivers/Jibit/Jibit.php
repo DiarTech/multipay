@@ -2,17 +2,73 @@
 namespace Shetabit\Multipay\Drivers\Jibit;
 
 use Shetabit\Multipay\Abstracts\Driver;
-use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
-use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
+use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
-class Jibit extends Driver
+/**
+ * Jibit, with the services of its document (PPG 3.2.0, 2025-06-10), read on 2026-12-26.
+ *
+ * @see https://napi.jibit.ir/ppg/v3/static/docs/index.html
+ */
+class Jibit extends Driver implements Inquirable, Refundable, Reversible
 {
     use HasIranCurrency;
+    use SortsAnswers;
+
+    /**
+     * What tells that the payment failed and its money goes back, or that it does not exist.
+     */
+    private const array PAYMENT_REFUSALS = ['FAILED', 'purchase.not_found', 'purchase.already_reversed'];
+
+    /**
+     * What tells that a refund was not accepted.
+     */
+    private const array REFUND_REFUSALS = [
+        'purchase.not_found',
+        'purchase.invalid_state',
+        'refund.not_supported',
+        'balances.not_enough',
+        'daily_limitation.reached',
+        'payment_id.not_enabled',
+        'clientReferenceNumber_or_purchaseId.are_required',
+        'transfers.0.amount.not_enough_for_ach',
+        'transfers.0.amount.exceeded_maximum_for_ach',
+        'transfers.0.amount.not_enough_for_normal',
+        'transfers.0.amount.exceeded_maximum_for_normal',
+    ];
+
+    /**
+     * What tells that a reversal was not accepted.
+     */
+    private const array REVERSAL_REFUSALS = [
+        'FAILED',
+        'NOT_REVERSIBLE',
+        'reverse.is_not_enabled',
+        'reverse.not_supported',
+        'purchase.not_found',
+        'purchase.invalid_state',
+        'purchase.not_reversible',
+        'purchase.refunded',
+    ];
+
+    /**
+     * What tells that the gateway does not know either.
+     */
+    private const array UNCLEAR_CODES = ['UNKNOWN', 'server.error', 'transfer.already_exists', 'too_many_requests'];
     /**
      * Jibit client
      */
@@ -31,7 +87,8 @@ class Jibit extends Driver
             $this->settings->apiKey,
             $this->settings->apiSecret,
             $this->settings->apiPaymentUrl,
-            $this->settings->tokenStoragePath
+            $this->settings->tokenStoragePath,
+            $this->newHttpClient()
         );
     }
 
@@ -71,13 +128,17 @@ class Jibit extends Driver
             $this->paymentUrl = $requestResult['pspSwitchingUrl'];
         }
 
-        if (! empty($requestResult['errors'])) {
-            $errMsgs = array_map(fn (array $err) => $err['code'], $requestResult['errors']);
-            throw new PurchaseFailedException(implode("\n", $errMsgs));
+        if (empty($requestResult['purchaseId'])) {
+            throw $this->failureOf(
+                PurchaseFailedException::class,
+                $requestResult,
+                'درگاه شناسه‌ای برای پرداخت برنگرداند.',
+                $this->errorsOf($requestResult)
+            );
         }
 
         $purchaseId = $requestResult['purchaseId'];
-        $referenceNumber = $requestResult['clientReferenceNumber'];
+        $referenceNumber = $requestResult['clientReferenceNumber'] ?? $this->invoice->getUuid();
 
         $this->invoice->detail('referenceNumber', $referenceNumber);
         $this->invoice->transactionId($purchaseId);
@@ -104,37 +165,233 @@ class Jibit extends Driver
     {
         $purchaseId = $this->invoice->getTransactionId();
 
-        try {
-            $requestResult = $this->jibit->paymentVerify($purchaseId);
+        $requestResult = $this->attempt(
+            fn (): mixed => $this->jibit->paymentVerify((string) $purchaseId),
+            InvalidPaymentException::class
+        );
+        $status = $requestResult['status'] ?? null;
 
-            if (! empty($requestResult['status']) && $requestResult['status'] === 'SUCCESSFUL') {
-                $order = $this->jibit->getOrderById($purchaseId);
-
-                $receipt = new Receipt('jibit', $purchaseId);
-                return $receipt->detail('payerCard', $this->payerCard($order, (string) $purchaseId));
-            }
-        } catch (PurchaseFailedException $exception) {
-            // the client fails every request with a PurchaseFailedException, also during the verification
-            throw new InvalidPaymentException($exception->getMessage(), $exception->getCode(), $exception);
+        if ($status === 'ALREADY_VERIFIED'
+            || in_array('payment.already_verified', $this->errorsOf($requestResult), true)
+        ) {
+            throw new PreviouslyVerifiedException('پرداخت قبلا تایید شده است.');
         }
 
-        throw new InvalidPaymentException('Payment encountered an issue.');
+        if ($status !== 'SUCCESSFUL') {
+            throw $this->failureOf(
+                InvalidPaymentException::class,
+                $requestResult,
+                'Payment encountered an issue.',
+                self::PAYMENT_REFUSALS
+            );
+        }
+
+        $receipt = new Receipt('jibit', $purchaseId);
+
+        try {
+            $purchase = $this->purchaseOf($this->jibit->getOrderById((string) $purchaseId), (string) $purchaseId);
+        } catch (PurchaseFailedException) {
+            // the payment is verified by now, so a failed lookup of its card must not fail it
+            $purchase = [];
+        }
+
+        $card = $purchase['pspMaskedCardNumber'] ?? null;
+
+        $receipt->detail('payerCard', is_string($card) ? $card : '');
+        $receipt->withFacts($this->factsOf($purchase));
+
+        $this->requireInvoiceAmount($receipt);
+
+        return $receipt;
     }
 
     /**
-     * The masked number of the card that paid the purchase, out of the purchases the order lookup lists.
+     * Ask the gateway for the state of the payment.
+     *
+     * @throws InvalidPaymentException
      */
-    private function payerCard(mixed $order, string $purchaseId): string
+    public function inquiry(): Inquiry
+    {
+        $purchaseId = $this->requireTransactionId();
+        $result = $this->attempt(
+            fn (): mixed => $this->jibit->getOrderById($purchaseId),
+            InvalidPaymentException::class
+        );
+        $purchase = $this->purchaseOf($result, $purchaseId);
+
+        if ($purchase === []) {
+            throw $this->failureOf(InvalidPaymentException::class, $result, 'پرداخت در درگاه یافت نشد.', []);
+        }
+
+        $status = match ($purchase['state'] ?? null) {
+            'IN_PROGRESS' => PaymentStatus::PENDING,
+            'READY_TO_VERIFY' => PaymentStatus::PAID,
+            'SUCCESS', 'MANUALLY_SUCCESS' => ($purchase['refunded'] ?? false) === true
+                ? PaymentStatus::REFUNDED
+                : PaymentStatus::SETTLED,
+            'REVERSED' => PaymentStatus::REFUNDED,
+            'FAILED', 'EXPIRED' => PaymentStatus::FAILED,
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        return new Inquiry('jibit', $status)->detail($purchase)->withFacts($this->factsOf($purchase));
+    }
+
+    /**
+     * Give the verified payment or a part of it back.
+     *
+     * The gateway takes no key that keeps a refund from being done twice. After an unclear answer, look at the
+     * `refundableAmount` of the inquiry before you ask again.
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        $purchaseId = $this->requireTransactionId(InvalidRefundException::class);
+        $rials = $amount === null ? null : (int) round((float) $this->convertAmountToRial($amount));
+        $result = $this->attempt(
+            fn (): mixed => $this->jibit->refund($purchaseId, $rials),
+            InvalidRefundException::class
+        );
+
+        if (!is_scalar($result['refundId'] ?? null)) {
+            throw $this->failureOf(
+                InvalidRefundException::class,
+                $result,
+                'خطا در هنگام استرداد تراکنش رخ داده است.',
+                self::REFUND_REFUSALS
+            );
+        }
+
+        return new Receipt('jibit', (string) $result['refundId'])->detail($result);
+    }
+
+    /**
+     * Jibit gives a part of a payment back too.
+     */
+    public static function supportsPartialRefunds(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Take the whole payment back. Jibit has to open this service for the merchant first.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $purchaseId = $this->requireTransactionId(InvalidRefundException::class);
+        $result = $this->attempt(
+            fn (): mixed => $this->jibit->reverse($purchaseId),
+            InvalidRefundException::class
+        );
+
+        // a payment that was reversed before is what was asked for
+        if (!in_array($result['status'] ?? null, ['SUCCESSFUL', 'ALREADY_REVERSED'], true)
+            && !in_array('purchase.already_reversed', $this->errorsOf($result), true)
+        ) {
+            throw $this->failureOf(
+                InvalidRefundException::class,
+                $result,
+                'خطا در هنگام برگشت تراکنش رخ داده است.',
+                self::REVERSAL_REFUSALS
+            );
+        }
+
+        return new Receipt('jibit', $purchaseId)->detail($result);
+    }
+
+    /**
+     * The document tells no time limit.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return null;
+    }
+
+    /**
+     * Do a request of the client, which fails every one of them with a PurchaseFailedException.
+     *
+     * @param \Closure(): mixed                     $request
+     * @param class-string<InvalidPaymentException> $exception
+     *
+     * @throws InvalidPaymentException
+     */
+    private function attempt(\Closure $request, string $exception): array
+    {
+        try {
+            $result = $request();
+        } catch (PurchaseFailedException $purchaseFailed) {
+            throw new $exception($purchaseFailed->getMessage(), $purchaseFailed->getCode(), $purchaseFailed);
+        }
+
+        return is_array($result) ? $result : [];
+    }
+
+    /**
+     * The codes of the errors in an answer.
+     *
+     * @return list<string>
+     */
+    private function errorsOf(mixed $result): array
+    {
+        $errors = is_array($result) && is_array($result['errors'] ?? null) ? $result['errors'] : [];
+
+        return array_values(array_filter(array_column($errors, 'code'), is_string(...)));
+    }
+
+    /**
+     * The exception for an answer that is no success, by the first of its errors or by its status.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     * @param list<string>                                                  $refusals
+     */
+    private function failureOf(
+        string $exception,
+        mixed $result,
+        string $message,
+        array $refusals
+    ): PurchaseFailedException|InvalidPaymentException {
+        $errors = $this->errorsOf($result);
+        $status = is_array($result) ? $result['status'] ?? null : null;
+
+        return $this->failure(
+            $exception,
+            $errors === [] ? $message : implode("\n", $errors),
+            $errors[0] ?? (is_scalar($status) ? (string) $status : null),
+            array_values(array_diff($refusals, self::UNCLEAR_CODES)),
+            self::UNCLEAR_CODES
+        );
+    }
+
+    /**
+     * The facts of a purchase of the order lookup.
+     */
+    private function factsOf(array $purchase): PaymentFacts
+    {
+        return PaymentFacts::read(
+            amount: $purchase['amount'] ?? null,
+            referenceNumber: $purchase['pspRrn'] ?? null,
+            cardNumber: $purchase['pspMaskedCardNumber'] ?? null,
+            cardHash: $purchase['pspHashedCardNumber'] ?? null,
+            fee: $purchase['fee'] ?? null,
+            paidAt: $purchase['verifiedAt'] ?? null,
+        );
+    }
+
+    /**
+     * The purchase with the given id, out of the purchases the order lookup lists.
+     */
+    private function purchaseOf(mixed $order, string $purchaseId): array
     {
         $purchases = is_array($order) && is_array($order['elements'] ?? null) ? $order['elements'] : [];
-        $purchase = array_find(
+
+        return array_find(
             $purchases,
             static fn (mixed $purchase): bool => is_array($purchase)
                 && is_scalar($purchase['purchaseId'] ?? null)
                 && (string) $purchase['purchaseId'] === $purchaseId
-        );
-        $card = $purchase['pspMaskedCardNumber'] ?? null;
-
-        return is_string($card) ? $card : '';
+        ) ?? [];
     }
 }

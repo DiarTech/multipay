@@ -1,12 +1,15 @@
 <?php
 namespace Shetabit\Multipay\Drivers\Jibit;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use Psr\SimpleCache\CacheException;
 use Psr\SimpleCache\InvalidArgumentException;
 use Psr\SimpleCache\CacheInterface;
 use chillerlan\SimpleCache\CacheOptions;
 use chillerlan\SimpleCache\FileCache;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Http\ClientFactory;
 
 class JibitClient
 {
@@ -20,6 +23,10 @@ class JibitClient
      */
     private readonly CacheInterface $cache;
 
+    /**
+     * HTTP Client.
+     */
+    private readonly Client $client;
 
     /**
      * @throws CacheException
@@ -34,8 +41,11 @@ class JibitClient
          * Base URL
          */
         public string $baseUrl,
-        string $cachePath
+        string $cachePath,
+        Client|null $client = null
     ) {
+        $this->client = $client ?? ClientFactory::http();
+
         if (!is_dir($cachePath)) {
             mkdir($cachePath, 0755, true);
         }
@@ -77,7 +87,7 @@ class JibitClient
 
         $data += array_filter($payload, fn (mixed $value) : bool => $value !== null);
 
-        return $this->callCurl('/purchases', $data, true);
+        return $this->callApi('/purchases', $data, true);
     }
 
     /**
@@ -89,7 +99,37 @@ class JibitClient
      */
     public function getOrderById(string $id) : mixed
     {
-        return  $this->callCurl('/purchases?purchaseId=' . $id, [], true, 0, 'GET');
+        $this->generateToken();
+
+        return  $this->callApi('/purchases?purchaseId=' . rawurlencode($id), [], true, 0, 'GET');
+    }
+
+    /**
+     * Give a purchase or a part of it back
+     *
+     * @throws PurchaseFailedException
+     */
+    public function refund(string $purchaseId, int|null $amount = null) : mixed
+    {
+        $this->generateToken();
+
+        return $this->callApi(
+            '/purchases/refund',
+            ['purchaseId' => $purchaseId] + ($amount === null ? [] : ['amount' => $amount]),
+            true
+        );
+    }
+
+    /**
+     * Take a whole purchase back
+     *
+     * @throws PurchaseFailedException
+     */
+    public function reverse(string $purchaseId) : mixed
+    {
+        $this->generateToken();
+
+        return $this->callApi('/purchases/reverse', ['purchaseId' => $purchaseId], true);
     }
 
     /**
@@ -108,15 +148,17 @@ class JibitClient
             return $accessToken;
         }
         if ($this->cache->has('refreshToken')) {
-            $refreshToken = $this->refreshTokens();
-            if ($refreshToken !== 'ok') {
-                return $this->generateNewToken();
+            try {
+                return $this->refreshTokens();
+            } catch (PurchaseFailedException $exception) {
+                // a refused refresh token leaves the api key, but without an answer it would fail as well
+                if ($exception->getPrevious() instanceof GuzzleException) {
+                    throw $exception;
+                }
             }
-        } else {
-            return $this->generateNewToken();
         }
 
-        throw new PurchaseFailedException('Token generation encountered an error.');
+        return $this->generateNewToken();
     }
 
     /**
@@ -127,11 +169,11 @@ class JibitClient
     private function refreshTokens(): string
     {
         $data = [
-            'accessToken' => str_replace('Bearer ', '', $this->cache->get('accessToken')),
+            'accessToken' => str_replace('Bearer ', '', (string) $this->cache->get('accessToken')),
             'refreshToken' => $this->cache->get('refreshToken'),
         ];
 
-        $result = $this->callCurl('/tokens/refresh', $data, false);
+        $result = $this->callApi('/tokens/refresh', $data, false);
 
         if (empty($result['accessToken'])) {
             throw new PurchaseFailedException('Refresh token encountered an error.');
@@ -151,51 +193,39 @@ class JibitClient
     }
 
     /**
-     * Call curl
+     * Send a request to Jibit
      *
      * @param $url
      * @param $arrayData
      * @return bool|mixed|string
      * @throws PurchaseFailedException
      */
-    private function callCurl(string $url, array $arrayData, bool $haveAuth = false, int $try = 0, string $method = 'POST') : mixed
+    private function callApi(string $url, array $arrayData, bool $haveAuth = false, int $try = 0, string $method = 'POST') : mixed
     {
-        $data = $arrayData;
-        $jsonData = json_encode($data);
-        $accessToken = '';
-
-        if ($haveAuth) {
-            $accessToken = $this->getAccessToken();
+        try {
+            $response = $this->client->request($method, $this->baseUrl . $url, [
+                'headers' => [
+                    'User-Agent' => 'Jibit.class Rest Api',
+                    'Authorization' => $haveAuth ? (string) $this->getAccessToken() : '',
+                ],
+                'json' => $arrayData,
+                'http_errors' => false,
+            ]);
+        } catch (GuzzleException $exception) {
+            throw new PurchaseFailedException('Jibit could not be reached.', 0, $exception);
         }
 
-        $ch = curl_init($this->baseUrl . $url);
-        curl_setopt($ch, CURLOPT_USERAGENT, 'Jibit.class Rest Api');
-        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $jsonData);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Content-Type: application/json',
-            'Authorization: ' . $accessToken,
-            'Content-Length: ' . strlen($jsonData)
-        ]);
-
-        $result = curl_exec($ch);
-        $err = curl_error($ch);
-        $result = json_decode($result, true);
-
-        if ($err !== '' && $err !== '0') {
-            throw new PurchaseFailedException('cURL Error #:' . $err);
-        }
+        $result = json_decode((string) $response->getBody(), true);
 
         if (empty($result['errors'])) {
             return $result;
         }
 
-        if ($haveAuth && $result['errors'][0]['code'] === 'security.auth_required') {
+        if ($haveAuth && ($result['errors'][0]['code'] ?? null) === 'security.auth_required') {
             $this->generateToken(true);
 
             if ($try === 0) {
-                return $this->callCurl($url, $arrayData, $haveAuth, 1, $method);
+                return $this->callApi($url, $arrayData, $haveAuth, 1, $method);
             }
 
             throw new PurchaseFailedException('Authentication encountered an error.');
@@ -240,7 +270,7 @@ class JibitClient
             'secretKey' => $this->secretKey,
         ];
 
-        $result = $this->callCurl('/tokens', $data);
+        $result = $this->callApi('/tokens', $data);
 
         if (empty($result['accessToken'])) {
             throw new PurchaseFailedException('Token generation encoutered an error.');
@@ -270,6 +300,6 @@ class JibitClient
         $this->generateToken();
         $data = [];
 
-        return $this->callCurl('/purchases/' . $purchaseId . '/verify', $data, true, 0, 'GET');
+        return $this->callApi('/purchases/' . $purchaseId . '/verify', $data, true, 0, 'GET');
     }
 }
