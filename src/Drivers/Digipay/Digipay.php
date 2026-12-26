@@ -169,7 +169,7 @@ class Digipay extends Driver implements Settleable, Refundable
         }
 
         // verify() has to ask for the payment of this purchase, and not for the one the callback names
-        $this->invoice->detail('providerId', $providerId);
+        $this->invoice->detail('purchaseProviderId', $providerId);
         $this->invoice->transactionId($body['ticket']);
         $this->setPaymentUrl($body['redirectUrl']);
 
@@ -185,8 +185,9 @@ class Digipay extends Driver implements Settleable, Refundable
     /**
      * Verify payment, which the gateway accepts within 3 minutes of it.
      *
-     * The gateway gives a payment that was verified before its first answer again, so keep the `providerId` detail of
-     * the purchase with the invoice: without it the one of the callback is taken, which may be of another payment.
+     * The gateway gives a payment that was verified before its first answer again, so keep the `purchaseProviderId`
+     * detail of the purchase with the invoice: without it, and without a `providerId` one, the id of the callback is
+     * taken, which may be of another payment.
      *
      * @see https://www.mydigipay.com/developers/docs/upg/#verify
      *
@@ -199,7 +200,9 @@ class Digipay extends Driver implements Settleable, Refundable
          */
         $digipayTicketType = $this->getRequest()->input('type');
         $tracingId = $this->getRequest()->input('trackingCode');
-        $providerId = $this->invoice->getDetail('providerId') ?? $this->getRequest()->input('providerId');
+        $providerId = $this->invoice->getDetail('purchaseProviderId')
+            ?? $this->invoice->getDetail('providerId')
+            ?? $this->getRequest()->input('providerId');
         $amount = $this->convertAmountToRial($this->invoice->getAmount());
         $callbackAmount = $this->getRequest()->input('amount');
 
@@ -245,6 +248,12 @@ class Digipay extends Driver implements Settleable, Refundable
         }
 
         $body = is_array($body) ? $body : [];
+        $verifiedId = $body['providerId'] ?? null;
+
+        if (is_scalar($verifiedId) && is_scalar($providerId) && (string) $verifiedId !== (string) $providerId) {
+            throw new InvalidPaymentException('تراکنش تاییدشده، تراکنش این صورتحساب نیست');
+        }
+
         $finalizedAt = $body['finalizeDate'] ?? null;
         $receipt = new Receipt('digipay', $body['trackingCode'] ?? $tracingId ?? '')
             ->detail($body)
@@ -388,11 +397,13 @@ class Digipay extends Driver implements Settleable, Refundable
      * The page of the gateway does not have the reverse any more. With the `reverseWholeRefund` setting off a whole
      * refund is a refund request for the amount of the invoice too.
      *
-     * A refund request needs its own id: the `refundKey` detail, or the `providerId` one without it. The gateway takes
-     * the same id with the same data only once, so asking again after an unclear answer does not give the money back
-     * twice. For the same reason every further refund of a payment needs another id: with the one of the refund before,
-     * the gateway answers with that refund and gives nothing back. An accepted request is not done yet. Its `type` is not always the one of the ticket: tell another one with
-     * the `refundType` detail.
+     * A refund request needs its own id: the `refundKey` detail, or the `providerId` one without it, which must not be
+     * the one of the purchase. The gateway takes the same id with the same data only once, so asking again after an
+     * unclear answer does not give the money back twice. For the same reason every further refund of a payment needs
+     * another id: with the one of the refund before, the gateway answers with that refund and gives nothing back.
+     *
+     * An accepted request is not done yet. Its `type` is not always the one of the ticket: tell another one with the
+     * `refundType` detail.
      *
      * @throws InvalidRefundException
      */
@@ -411,11 +422,17 @@ class Digipay extends Driver implements Settleable, Refundable
         }
 
         $saleTrackingCode = $this->requireReferenceId(InvalidRefundException::class);
+        $key = $this->invoice->getDetail('refundKey')
+            ?? $this->invoice->getDetail('providerId')
+            ?? throw new InvalidRefundException('"providerId" is required for this method.');
+
+        // the gateway would take a second refund with it for the first one, and give nothing back
+        if ($key === $this->invoice->getDetail('purchaseProviderId')) {
+            throw new InvalidRefundException('The refund needs a "refundKey" of its own, not the id of the purchase.');
+        }
 
         $answer = $this->call(self::REFUNDS_REQUEST, [
-            'providerId' => $this->invoice->getDetail('refundKey')
-                ?? $this->invoice->getDetail('providerId')
-                ?? throw new InvalidRefundException('"providerId" is required for this method.'),
+            'providerId' => $key,
             'amount' => $this->convertAmountToRial($amount),
             'saleTrackingCode' => $saleTrackingCode,
         ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class, $this->refundType());
@@ -444,7 +461,8 @@ class Digipay extends Driver implements Settleable, Refundable
 
         $answer = $this->call(self::REVERSE_URL, [
             'trackingCode' => $trackingCode,
-            'providerId' => $this->invoice->getDetail('providerId')
+            'providerId' => $this->invoice->getDetail('purchaseProviderId')
+                ?? $this->invoice->getDetail('providerId')
                 ?? $this->invoice->getTransactionId()
                 ?? throw new InvalidRefundException('"providerId" is required for this method.'),
         ], 'خطا در هنگام درخواست برای برگشت وجه رخ داده است.', InvalidRefundException::class);

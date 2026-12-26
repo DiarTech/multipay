@@ -66,7 +66,7 @@ class DigipayServicesTest extends ServiceTestCase
         $payment = $this->paymentWith('digipay', [
             $this->answer(['access_token' => 'token']),
             $this->answer(['ticket' => 'ticket-1', 'redirectUrl' => 'https://pay.test', 'result' => ['status' => 0]]),
-            $this->answer(self::VERIFIED),
+            $this->answer(array_diff_key(self::VERIFIED, ['providerId' => ''])),
         ], ['currency' => IranCurrency::TOMAN], [
             'type' => '11',
             'trackingCode' => 'track-1',
@@ -128,6 +128,32 @@ class DigipayServicesTest extends ServiceTestCase
             $this->sentJson(1)
         );
         $this->assertStringEndsWith('/digipay/api/refunds?type=5', $this->sentUrl(1));
+    }
+
+    #[DataProvider('keysOfThePurchase')]
+    public function testARefundDoesNotTakeTheIdOfThePurchase(array $details): void
+    {
+        $payment = $this->payment([])->referenceId('track-1')->detail($details + ['purchaseProviderId' => 'order-1']);
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->refund(400));
+        $this->assertSame([], $this->sent);
+    }
+
+    public static function keysOfThePurchase(): array
+    {
+        return [
+            'none' => [[]],
+            'the one of the purchase' => [['providerId' => 'order-1']],
+            'the same key' => [['refundKey' => 'order-1']],
+        ];
+    }
+
+    public function testAPaymentOfAnotherPurchaseIsNotAccepted(): void
+    {
+        $payment = $this->payment([$this->answer(['providerId' => 'order-2'] + self::VERIFIED)])
+            ->detail('purchaseProviderId', 'order-1');
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->verify());
     }
 
     public function testAWholeRefundCanBeARefundRequest(): void
