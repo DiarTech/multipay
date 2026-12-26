@@ -4,19 +4,59 @@ namespace Shetabit\Multipay\Drivers\Fanavacard;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
-use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 use const CURLOPT_SSL_CIPHER_LIST;
 
-class Fanavacard extends Driver
+/**
+ * Fanava Card, with the services of its guide, version 1/4 (1399/08/28), read on 2026-12-26.
+ *
+ * The guide does not tell what the states of an inquiry mean, so there is none here.
+ *
+ * @see https://fanavacard.ir/?page_id=489
+ */
+class Fanavacard extends Driver implements Reversible
 {
+    use AsksGateway;
     use HasIranCurrency;
 
+    private const string SUCCEEDED = 'erSucceed';
+
+    private const string VERIFIED_BEFORE = 'erScm_OrgTransVerifiedBefore';
+
+    private const string REVERSED_BEFORE = 'erScm_OrgTransReversedBefore';
+
+    /**
+     * The results of a payment that was not made, that is not known, or that was given back.
+     */
+    private const array PAYMENT_REFUSALS = [
+        'erScm_OrgTransNotApproved', 'erScm_DecideTransNotFound', self::REVERSED_BEFORE,
+    ];
+
+    /**
+     * The results of a payment that is not given back.
+     */
+    private const array REVERSAL_REFUSALS = [
+        'erScm_OrgTransNotApproved', 'erScm_DecideTransNotFound', 'erScm_ReverseNotAllowed',
+    ];
+
+    /**
+     * What the results of a gateway or a switch that is out of order end with, after the name of the service.
+     */
+    private const string UNCLEAR_RESULTS = '/^er(AAS|Mts|Scm)_(UnknownError|AASError|SCMError|QueueStoreError'
+        .'|TimeoutFromSwitch|NotConnectSwitch|ProcessException|DBException)$/i';
     /**
      * client
      */
@@ -66,8 +106,6 @@ class Fanavacard extends Driver
     /**
      * Verify payment
      *
-     *
-     * @throws PurchaseFailedException
      * @throws InvalidPaymentException
      */
     public function verify(): ReceiptInterface
@@ -75,39 +113,154 @@ class Fanavacard extends Driver
         $transaction_amount = $this->getRequest()->input('transactionAmount');
         $amount = $this->convertAmountToRial($this->invoice->getAmount());
 
+        $has_amount = $transaction_amount !== null && $transaction_amount !== '';
+
         // a callback without the amount of the invoice is not a payment of the invoice: it must not
-        // pass as one without asking the gateway (a forged callback, or a verification without one)
-        if ($transaction_amount === null || $transaction_amount === '' || $amount != $transaction_amount) {
+        // pass as one without asking the gateway (a forged callback, or a verification without one).
+        // The guide does not have the amount in the callback, so the setting lets one without it pass:
+        // the gateway tells the amount again below.
+        if ($has_amount ? $amount != $transaction_amount : ($this->settings->requireCallbackAmount ?? true)) {
             throw new InvalidPaymentException('مبلغ تراکنش با مبلغ فاکتور مطابقت ندارد');
         }
 
-        $param = ['Token'=>$this->getRequest()->input('token'), 'RefNum'=>$this->getRequest()->input('RefNum')];
-        $response = $this->client->post($this->settings->apiVerificationUrl, [
-            'json'=> array_merge(
-                ['WSContext'=> $this->getWsContext()],
-                $param
-            )]);
+        $token = $this->getRequest()->input('token');
+        $transactionId = $this->invoice->getTransactionId();
 
-        $response_data = json_decode($response->getBody()->getContents());
-        if ($response_data->Result != 'erSucceed') {
-            throw new InvalidPaymentException($response_data->Result);
-        }
-        if ($amount != $response_data->Amount) {
-            $this->client->post(
-                $this->settings->apiReverseAmountUrl,
-                [
-                    'json'=> array_merge(
-                        ['WSContext'=> $this->getWsContext()],
-                        $param
-                    )
-                ]
-            );
-            throw new InvalidPaymentException('مبلغ تراکنش برگشت داده شد');
+        if (!empty($transactionId) && (!is_scalar($token) || (string) $token !== (string) $transactionId)) {
+            throw new InvalidPaymentException('توکن بازگشتی از درگاه با توکن پرداخت مطابقت ندارد.');
         }
 
-        return $this->createReceipt($this->getRequest()->input('ResNum'));
+        $param = ['Token' => $token, 'RefNum' => $this->getRequest()->input('RefNum')];
+        $response_data = $this->send($this->settings->apiVerificationUrl, $param, InvalidPaymentException::class);
+        $result = $this->resultOf($response_data);
+
+        if ($result === self::VERIFIED_BEFORE) {
+            throw new PreviouslyVerifiedException($result);
+        }
+
+        if ($result !== self::SUCCEEDED) {
+            throw $this->failed(InvalidPaymentException::class, $result, self::PAYMENT_REFUSALS);
+        }
+
+        $receipt = $this->createReceipt($this->getRequest()->input('ResNum') ?? '');
+        $receipt->withFacts(PaymentFacts::read(
+            amount: $response_data['Amount'] ?? null,
+            referenceNumber: $this->getRequest()->input('CustomerRefNum'),
+            cardNumber: $this->getRequest()->input('CardMaskPan'),
+            cardFromCallback: true,
+        ));
+
+        if (!isset($response_data['Amount'])) {
+            throw new UnclearPaymentException('درگاه مبلغ تراکنش را اعلام نکرد.');
+        }
+
+        if ($amount != $response_data['Amount']) {
+            throw new AmountMismatchException($receipt, $this->isReversed($param)
+                ? 'مبلغ تراکنش برگشت داده شد'
+                : 'مبلغ تراکنش با مبلغ فاکتور مطابقت ندارد و برگشت آن تایید نشد');
+        }
+
+        return $receipt;
     }
 
+    /**
+     * Take the whole verified payment back. The gateway does not tell until when.
+     *
+     * The invoice needs the transaction id of the purchase and the `RefNum` detail of the receipt.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $token = $this->requireTransactionId(InvalidRefundException::class);
+        $refNum = $this->invoice->getDetail('RefNum');
+
+        if (!is_scalar($refNum) || (string) $refNum === '') {
+            throw new InvalidRefundException('The "RefNum" of the payment is missing.');
+        }
+
+        $answer = $this->send(
+            $this->settings->apiReverseAmountUrl,
+            ['Token' => $token, 'RefNum' => $refNum],
+            InvalidRefundException::class
+        );
+        $result = $this->resultOf($answer);
+
+        // a payment that was reversed before is what was asked for
+        if ($result !== self::SUCCEEDED && $result !== self::REVERSED_BEFORE) {
+            throw $this->failed(InvalidRefundException::class, $result, self::REVERSAL_REFUSALS);
+        }
+
+        return new Receipt('fanavacard', $this->invoice->getReferenceId() ?? (string) $refNum)
+            ->detail(['RefNum' => $refNum, 'token' => $token]);
+    }
+
+    /**
+     * The gateway does not tell until when it takes a payment back.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return null;
+    }
+
+    /**
+     * Whether the gateway gave the payment of another amount back.
+     */
+    private function isReversed(array $param): bool
+    {
+        try {
+            $answer = $this->send($this->settings->apiReverseAmountUrl, $param, InvalidPaymentException::class);
+        } catch (InvalidPaymentException) {
+            return false;
+        }
+
+        return in_array($this->resultOf($answer), [self::SUCCEEDED, self::REVERSED_BEFORE], true);
+    }
+
+    /**
+     * Send the given data with the credentials of the merchant, and retrieve the fields of the answer.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $url, array $data, string $exception): array
+    {
+        return $this->fields(
+            $this->ask('POST', $url, ['json' => ['WSContext' => $this->getWsContext(), ...$data]], $exception)
+        );
+    }
+
+    /**
+     * The result of an answer, or an empty one when it has none.
+     */
+    private function resultOf(array $answer): string
+    {
+        return is_string($answer['Result'] ?? null) ? $answer['Result'] : '';
+    }
+
+    /**
+     * The exception for a result without success.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception what the step throws
+     * @param list<string>                                                  $refused   the results of a refusal
+     */
+    private function failed(
+        string $exception,
+        string $result,
+        array $refused,
+        string|null $message = null
+    ): PurchaseFailedException|InvalidPaymentException {
+        $isUnclear = $result === '' || preg_match(self::UNCLEAR_RESULTS, $result) === 1;
+
+        return $this->failure(
+            $exception,
+            $message ?? ($result === '' ? 'پاسخی از درگاه دریافت نشد.' : $result),
+            $result,
+            $refused,
+            $isUnclear ? [$result] : []
+        );
+    }
 
     /**
      * Generate the payment's receipt
@@ -137,41 +290,34 @@ class Fanavacard extends Driver
      */
     protected function getToken(): array
     {
-        $response = $this->client->request('POST', $this->settings->apiPurchaseUrl, [
-            'json'=>[
-                'WSContext'=> $this->getWsContext(),
-                'TransType'=>'EN_GOODS',
-                'ReserveNum'=>$this->invoice->getDetail('invoice_number') ?? $this->numericUuid(),
-                'Amount'=> $this->convertAmountToRial($this->invoice->getAmount()),
-                'RedirectUrl'=>$this->settings->callbackUrl,
-            ]]);
+        $response_data = $this->send($this->settings->apiPurchaseUrl, [
+            'TransType'=>'EN_GOODS',
+            'ReserveNum'=>$this->invoice->getDetail('invoice_number') ?? $this->numericUuid(),
+            'Amount'=> $this->convertAmountToRial($this->invoice->getAmount()),
+            'RedirectUrl'=>$this->settings->callbackUrl,
+        ], PurchaseFailedException::class);
+        $result = $this->resultOf($response_data);
 
-        if ($response->getStatusCode() !== 200) {
-            throw new PurchaseFailedException(
-                "cant get token |  {$response->getBody()->getContents()}",
-                $response->getStatusCode()
+        if ($result !== self::SUCCEEDED || empty($response_data['Token'])) {
+            // every other result of a token request says why there is no token
+            throw $this->failed(
+                PurchaseFailedException::class,
+                $result === self::SUCCEEDED ? '' : $result,
+                str_starts_with($result, 'er') ? [$result] : [],
+                "cant get token |  {$result}"
             );
         }
 
-        $response_data = json_decode($response->getBody()->getContents());
-        if ($response_data->Result != 'erSucceed') {
-            throw new PurchaseFailedException(
-                "cant get token |  {$response->getBody()->getContents()}",
-                $response->getStatusCode()
-            );
-        }
-
-        return (array) $response_data;
+        return $response_data;
     }
 
     private function httpClientInit(): void
     {
-        $this->client = new Client([
-                                       'curl'=>[CURLOPT_SSL_CIPHER_LIST=>'DEFAULT@SECLEVEL=1',],
-                                       'verify' => false,
-                                       'base_uri' => $this->settings->baseUri,
-                                       'headers' => ['Content-Type' => 'application/json',],
-                                   ]);
+        $this->client = $this->newHttpClient([
+            'curl' => [CURLOPT_SSL_CIPHER_LIST => 'DEFAULT@SECLEVEL=1'],
+            'base_uri' => $this->settings->baseUri,
+            'headers' => ['Content-Type' => 'application/json'],
+        ]);
     }
 
     private function getWsContext(): array
