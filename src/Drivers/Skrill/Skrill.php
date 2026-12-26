@@ -5,15 +5,46 @@ namespace Shetabit\Multipay\Drivers\Skrill;
 use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearRefundException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 
-class Skrill extends Driver
+/**
+ * Skrill, with its Quick Checkout guide (version 10.5, May 2024) and its Automated Payments guide (version 3.3,
+ * 2023), read on 2026-12-26.
+ */
+class Skrill extends Driver implements Inquirable, Refundable
 {
+    use AsksGateway;
+
+    /**
+     * The statuses of a transaction that was cancelled, failed or charged back.
+     */
+    private const array LOST_STATUSES = ['-1', '-2', '-3'];
+
+    private const string PENDING = '0';
+
+    /**
+     * The errors of a refund that gives no money back. `GENERIC_ERROR` is not here: a payment that was refunded before
+     * gives it too.
+     */
+    private const array REFUND_REFUSALS = [
+        'REFUND_DENIED',
+        'BALANCE_NOT_ENOUGH',
+        'CC_REFUND_FAILED',
+        'RESERVE_EXCEEDED',
+    ];
     /**
      * The status of a transaction that has been processed: the funds have been received.
      *
@@ -73,10 +104,9 @@ class Skrill extends Driver
             $form['pay_from_email'] = $email;
         }
 
-        $response = $this->client->request('POST', $this->settings->apiPaymentUrl, [
+        $response = $this->ask('POST', $this->settings->apiPaymentUrl, [
             RequestOptions::FORM_PARAMS => $form,
-            RequestOptions::HTTP_ERRORS => false,
-        ]);
+        ], PurchaseFailedException::class);
 
         $sessionId = trim((string) $response->getBody());
 
@@ -132,22 +162,173 @@ class Skrill extends Driver
     {
         $transactionId = $this->invoice->getTransactionId() ?? $this->getRequest()->input('transaction_id');
 
-        if (empty($transactionId)) {
+        if (!is_scalar($transactionId) || empty($transactionId)) {
             throw new InvalidPaymentException('The payment has no transaction id to verify.');
         }
 
-        $response = $this->client->request('POST', $this->settings->apiQueryUrl, [
+        $transaction = $this->transaction((string) $transactionId);
+        $paymentStatus = is_string($transaction['status'] ?? null) ? $transaction['status'] : null;
+
+        if ($paymentStatus !== self::PROCESSED) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatus($paymentStatus),
+                $paymentStatus,
+                self::LOST_STATUSES,
+                [self::PENDING]
+            );
+        }
+
+        $referenceId = $transaction['mb_transaction_id'] ?? (string) $transactionId;
+        $receipt = new Receipt('skrill', $referenceId)->detail($transaction);
+
+        if ((float) $this->invoice->getAmount() > 0) {
+            $this->ensureTheTransactionPaysTheInvoice($transaction, $receipt);
+        }
+
+        return $receipt;
+    }
+
+    /**
+     * Ask the gateway about the transaction of the invoice, with the same service as verify().
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry(): Inquiry
+    {
+        $transaction = $this->transaction($this->requireTransactionId());
+
+        $status = match ($transaction['status'] ?? null) {
+            self::PROCESSED => PaymentStatus::SETTLED,
+            self::PENDING => PaymentStatus::PENDING,
+            '-1' => PaymentStatus::CANCELED,
+            '-2' => PaymentStatus::FAILED,
+            // charged back
+            '-3' => PaymentStatus::REFUNDED,
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        return new Inquiry('skrill', $status)->detail($transaction);
+    }
+
+    /**
+     * Give the payment, or a part of it, back.
+     *
+     * The gateway takes the amount of a part in the currency of the account of the merchant, whatever the currency of
+     * the payment was. The refunds have to be turned on for the account, with the password and the IP address of the
+     * merchant query interface.
+     *
+     * A refund can stay pending: see `status` in the details of the receipt, `2` once it is processed.
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        $transactionId = $this->requireTransactionId(InvalidRefundException::class);
+        $form = ['transaction_id' => $transactionId];
+
+        if ($amount !== null) {
+            $form['amount'] = $this->formatAmount($amount);
+        }
+
+        // the first request only prepares the refund, and the second one, with the id of its session, does it
+        $prepared = $this->askForRefund([
+            'action' => 'prepare',
+            'email' => $this->settings->merchantEmail,
+            'password' => md5($this->settings->mqiPassword),
+            ...$form,
+        ]);
+
+        if (empty($prepared['sid'])) {
+            throw $this->refundFailure($prepared);
+        }
+
+        $refund = $this->askForRefund(['action' => 'refund', 'sid' => $prepared['sid']]);
+
+        if (!in_array($refund['status'] ?? null, [self::PROCESSED, self::PENDING], true)) {
+            throw $this->refundFailure($refund);
+        }
+
+        return new Receipt('skrill', $this->invoice->getReferenceId() ?? $transactionId)->detail($refund);
+    }
+
+    public static function supportsPartialRefunds(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Send a step of the refund, and retrieve the elements of its XML answer.
+     *
+     * @param array<string, string> $form
+     *
+     * @return array<string, string>
+     *
+     * @throws InvalidRefundException
+     */
+    private function askForRefund(array $form): array
+    {
+        $response = $this->ask(
+            'POST',
+            $this->settings->apiRefundUrl ?? 'https://www.skrill.com/app/refund.pl',
+            [RequestOptions::FORM_PARAMS => $form],
+            InvalidRefundException::class
+        );
+
+        $before = libxml_use_internal_errors(true);
+        $xml = simplexml_load_string((string) $response->getBody(), options: LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($before);
+
+        $elements = [];
+
+        foreach ($xml === false ? [] : ($xml->xpath('//*[not(*)]') ?: []) as $element) {
+            $elements[$element->getName()] = trim((string) $element);
+        }
+
+        // without an answer in XML nobody knows what became of the refund
+        if ($elements === []) {
+            throw new UnclearRefundException('The gateway gave no clear answer.', $response->getStatusCode());
+        }
+
+        return $elements;
+    }
+
+    /**
+     * @param array<string, string> $answer
+     */
+    private function refundFailure(array $answer): PurchaseFailedException|InvalidPaymentException
+    {
+        $error = $answer['error_msg'] ?? $answer['error'] ?? null;
+
+        return $this->failure(
+            InvalidRefundException::class,
+            $error ?? 'The gateway refused the refund.',
+            $error,
+            self::REFUND_REFUSALS
+        );
+    }
+
+    /**
+     * Look a transaction up with the Merchant Query Interface.
+     *
+     * @return array<int|string, mixed>
+     *
+     * @throws InvalidPaymentException
+     */
+    private function transaction(string $transactionId): array
+    {
+        $response = $this->ask('POST', $this->settings->apiQueryUrl, [
             RequestOptions::FORM_PARAMS => [
                 'action' => 'status_trn',
                 'email' => $this->settings->merchantEmail,
                 'password' => md5($this->settings->mqiPassword),
-                'trn_id' => (string) $transactionId,
+                'trn_id' => $transactionId,
             ],
             RequestOptions::HEADERS => [
                 'Accept' => 'text/html',
             ],
-            RequestOptions::HTTP_ERRORS => false,
-        ]);
+        ], InvalidPaymentException::class);
 
         // The answer is a status line, such as "200\t\tOK", followed by the url encoded details of the transaction.
         $lines = explode("\n", trim((string) $response->getBody()), 2);
@@ -162,19 +343,7 @@ class Skrill extends Driver
 
         parse_str(trim($lines[1] ?? ''), $transaction);
 
-        $paymentStatus = is_string($transaction['status'] ?? null) ? $transaction['status'] : null;
-
-        if ($paymentStatus !== self::PROCESSED) {
-            throw new InvalidPaymentException($this->translateStatus($paymentStatus), (int) $paymentStatus);
-        }
-
-        if ((float) $this->invoice->getAmount() > 0) {
-            $this->ensureTheTransactionPaysTheInvoice($transaction);
-        }
-
-        $referenceId = $transaction['mb_transaction_id'] ?? (string) $transactionId;
-
-        return new Receipt('skrill', $referenceId)->detail($transaction);
+        return $transaction;
     }
 
     /**
@@ -182,9 +351,9 @@ class Skrill extends Driver
      *
      * @param array<int|string, mixed> $transaction the details the Merchant Query Interface answered with
      *
-     * @throws InvalidPaymentException
+     * @throws AmountMismatchException
      */
-    protected function ensureTheTransactionPaysTheInvoice(array $transaction): void
+    protected function ensureTheTransactionPaysTheInvoice(array $transaction, Receipt $receipt): void
     {
         $amount = is_string($transaction['amount'] ?? null) ? $this->formatAmount($transaction['amount']) : null;
         $currency = is_string($transaction['currency'] ?? null) ? strtoupper($transaction['currency']) : null;
@@ -193,7 +362,7 @@ class Skrill extends Driver
         $expectedCurrency = strtoupper($this->settings->currency);
 
         if ($amount !== $expectedAmount || $currency !== $expectedCurrency) {
-            throw new InvalidPaymentException(sprintf(
+            throw new AmountMismatchException($receipt, sprintf(
                 'The payment of [%s %s] does not match the invoice of [%s %s].',
                 $amount ?? '?',
                 $currency ?? '?',
