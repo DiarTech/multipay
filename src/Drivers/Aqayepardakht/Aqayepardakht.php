@@ -6,15 +6,36 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * Aqayepardakht, with version 2 of its api (page of 1405/06/05), read on 2026-12-26.
+ *
+ * @see https://aqayepardakht.ir/api/
+ */
 class Aqayepardakht extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [-1, -2, -3, -4, -5, -6, -11, -12, -13, -14, -15, -16, -17];
+
+    /**
+     * The codes of a payment that was not made, or is not known.
+     */
+    private const array PAYMENT_REFUSALS = [0, -8];
+
+    private const int ALREADY_VERIFIED = 2;
 
     /**
      * Aqayepardakht Client.
@@ -33,18 +54,17 @@ class Aqayepardakht extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
      * @return string
-     * @throws \GuzzleHttp\Exception\GuzzleException
      * @throws \Shetabit\Multipay\Exceptions\PurchaseFailedException
      */
     public function purchase(): string|int|null
     {
         $data = [
-            'pin' => $this->settings->mode === 'normal' ? $this->settings->pin : 'sandbox',
+            'pin' => $this->pin(),
             'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
             'callback' => $this->settings->callbackUrl,
             'invoice_id' => $this->settings->invoice_id,
@@ -52,23 +72,17 @@ class Aqayepardakht extends Driver
             'email' => $this->settings->email,
         ];
 
-        $response = $this->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::PURCHASE_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                    ],
-                    'http_errors' => false,
-                ]
+        $responseBody = $this->send(self::PURCHASE_URL, $data, PurchaseFailedException::class);
+
+        if (($responseBody['status'] ?? null) !== self::PAYMENT_STATUS_OK || empty($responseBody['transid'])) {
+            $code = $this->codeOf($responseBody);
+
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $code === null ? 'خطای نامشخص.' : $this->getErrorMessage($code),
+                $code,
+                self::PURCHASE_REFUSALS
             );
-
-        $responseBody = json_decode($response->getBody()->getContents(), true);
-
-        if ($responseBody['status'] !== self::PAYMENT_STATUS_OK) {
-            throw new PurchaseFailedException($this->getErrorMessage($responseBody['code']));
         }
 
         $this->invoice->transactionId($responseBody['transid']);
@@ -85,8 +99,11 @@ class Aqayepardakht extends Driver
     }
 
     /**
+     * Verify payment
      *
-     * @throws \GuzzleHttp\Exception\GuzzleException
+     * The gateway compares the amount itself. Its answer tells nothing about the payment: the tracking number and the
+     * card of the receipt came with the browser of the payer.
+     *
      * @throws \Shetabit\Multipay\Exceptions\InvalidPaymentException
      */
     public function verify(): ReceiptInterface
@@ -96,34 +113,81 @@ class Aqayepardakht extends Driver
         if ($tracking_number === null || $tracking_number === ''|| $transid === ''|| $transid === null) {
             $this->notVerified('پرداخت ناموفق.');
         }
+
+        $transactionId = (string) $this->invoice->getTransactionId();
+
+        // the callback has to be about the payment of the invoice
+        if ($transactionId !== '' && (!is_scalar($transid) || (string) $transid !== $transactionId)) {
+            $this->notVerified('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
+        }
+
+        $amount = $this->convertAmountToToman($this->invoice->getAmount());
         $data = [
-            'pin' => $this->settings->pin,
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'pin' => $this->pin(),
+            'amount' => $amount,
             'transid' => $transid
         ];
-        $response = $this->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::VERIFICATION_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                    ],
-                    'http_errors' => false,
-                ]
+        $responseBody = $this->send(self::VERIFICATION_URL, $data, InvalidPaymentException::class);
+        $code = $this->codeOf($responseBody);
+        $isVerified = ($responseBody['status'] ?? null) === self::PAYMENT_STATUS_OK;
+
+        if (!$isVerified && $code !== self::ALREADY_VERIFIED) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $code === null ? 'خطای ناشناخته ای رخ داده است.' : $this->getErrorMessage($code),
+                $code,
+                self::PAYMENT_REFUSALS
             );
-
-        $responseBody = json_decode($response->getBody()->getContents(), true);
-
-        if ($responseBody['status'] !== self::PAYMENT_STATUS_OK) {
-            if (isset($responseBody['code'])) {
-                $message = $this->getErrorMessage($responseBody['code']);
-            }
-
-            $this->notVerified($message ?? '', $responseBody['code']);
         }
-        return $this->createReceipt($tracking_number);
+
+        $receipt = $this->createReceipt($tracking_number)->withFacts(PaymentFacts::read(
+            // the gateway counts in toman
+            amount: $amount * 10,
+            referenceNumber: $tracking_number,
+            cardNumber: $this->getRequest()->post('cardnumber'),
+            cardFromCallback: true,
+        ));
+
+        if (!$isVerified) {
+            throw (new PreviouslyVerifiedException($this->getErrorMessage($code), $code))->withReceipt($receipt);
+        }
+
+        return $receipt;
+    }
+
+    /**
+     * The pin of the merchant, or the one of the tests.
+     */
+    private function pin(): string
+    {
+        return $this->settings->mode === 'normal' ? $this->settings->pin : 'sandbox';
+    }
+
+    /**
+     * Send the given data to the gateway, and retrieve the fields of its answer.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $path, array $data, string $exception): array
+    {
+        return $this->fields($this->ask('POST', $this->buildUrl($path), [
+            'json' => $data,
+            'headers' => [
+                'Accept' => 'application/json',
+            ],
+        ], $exception));
+    }
+
+    /**
+     * The code in an answer, or null for an answer without one.
+     *
+     * @param array<array-key, mixed> $body
+     */
+    private function codeOf(array $body): int|null
+    {
+        return is_numeric($body['code'] ?? null) ? (int) $body['code'] : null;
     }
 
     /**
@@ -167,7 +231,7 @@ class Aqayepardakht extends Driver
             -2 => 'کد پین درگاه نمیتواند خالی باشد.',
             -3 => 'آدرس بازگشت نمیتواند خالی باشد.',
             -4 => 'مبلغ وارد شده اشتباه است.',
-            -5 => 'مبلع باید بین 100 تومان تا 50 میلیون تومان باشد.',
+            -5 => 'مبلغ باید بین 1,000 تومان تا 400 میلیون تومان باشد.',
             -6 => 'کد پین وارد شده اشتباه است.',
             -7 => 'کد تراکنش نمیتواند خالی باشد.',
             -8 => 'تراکنش مورد نظر وجود ندارد.',
@@ -176,6 +240,10 @@ class Aqayepardakht extends Driver
             -11 => 'درگاه در انتظار تایید و یا غیرفعال است.',
             -12 => 'امکان ارسال درخواست برای این پذیرنده وجود ندارد.',
             -13 => 'شماره کارت باید 16 رقم چسبیده بهم باشد.',
+            -14 => 'درگاه در سایت دیگری در حال استفاده است.',
+            -15 => 'آدرس بازگشت با دامنه تایید شده درگاه مطابقت ندارد.',
+            -16 => 'آدرس ارجاع دهنده (Referer) معتبر نیست یا ارسال نشده است.',
+            -17 => 'روش بازگشت باید POST یا GET باشد.',
             0 => 'پرداخت انجام نشد.',
             1 => 'پرداخت با موفقیت انجام شد.',
             2 => 'تراکنش قبلا وریفای شده است.',
