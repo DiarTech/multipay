@@ -8,13 +8,38 @@ use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * Poolam, now Polam, with the services of its page (changed on 2026-11-29), read on 2026-12-26.
+ *
+ * The page has them at `https://polam.io`: set it as `normalBaseUrl` when the default does not answer.
+ *
+ * @see https://polam.io/documents/ipg-mpg/
+ */
 class Poolam extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The codes of an amount the gateway does not take.
+     */
+    private const array PURCHASE_REFUSALS = [102, 113];
+
+    /**
+     * The codes of a payment that was not made, was canceled, or is not known.
+     */
+    private const array PAYMENT_REFUSALS = [200, 201, 202];
+
+    /**
+     * The codes of a gateway, or of its bank, that is out of order.
+     */
+    private const array UNCLEAR_CODES = [114, 301];
 
     public const string PURCHASE_URL = '/invoice/request/';
     public const string PAYMENT_URL = '/invoice/pay/';
@@ -44,7 +69,6 @@ class Poolam extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function purchase(): string|int|null
     {
@@ -56,24 +80,16 @@ class Poolam extends Driver
             'return_url' => $this->settings->callbackUrl,
         ];
 
-        $response = $this->client->request(
+        $body = $this->fields($this->ask(
             'POST',
             $this->buildUrl(self::PURCHASE_URL),
-            [
-                'form_params' => $data,
-                'http_errors' => false,
-            ]
-        );
-        $body = json_decode($response->getBody()->getContents(), true);
+            ['form_params' => $data],
+            PurchaseFailedException::class
+        ));
 
-        if (empty($body['status']) || $body['status'] != 1) {
+        if (!$this->isSuccessful($body) || empty($body['invoice_key'])) {
             // some error has happened
-            $message = $body['errorDescription'] ?? null;
-
-            throw new PurchaseFailedException(
-                empty($message) ? 'خطای ناشناخته ای رخ داده است.' : $message,
-                (int) ($body['status'] ?? 0)
-            );
+            throw $this->failed(PurchaseFailedException::class, $body, self::PURCHASE_REFUSALS);
         }
 
         $this->invoice->transactionId($body['invoice_key']);
@@ -95,9 +111,10 @@ class Poolam extends Driver
     /**
      * Verify payment
      *
+     * The gateway verifies a payment only once, and has no code for a payment that was verified before: do not take the
+     * failure of a second verification as a payment that was not made.
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify() : ReceiptInterface
     {
@@ -106,22 +123,60 @@ class Poolam extends Driver
         ];
 
         $transactionId = $this->invoice->getTransactionId() ?? $this->getRequest()->input('invoice_key');
-        $url = $this->buildUrl(self::VERIFICATION_URL) . $transactionId;
 
-        $response = $this->client->request(
-            'POST',
-            $url,
-            ['form_params' => $data, 'http_errors' => false]
-        );
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        if (empty($body['status']) || $body['status'] != 1) {
-            $message = $body['errorDescription'] ?? null;
-
-            $this->notVerified($message, $body['status']);
+        if (!is_scalar($transactionId) || (string) $transactionId === '') {
+            throw new InvalidPaymentException('The transaction id of the payment is missing.');
         }
 
-        return $this->createReceipt($body['bank_code']);
+        $body = $this->fields($this->ask(
+            'POST',
+            $this->buildUrl(self::VERIFICATION_URL) . rawurlencode((string) $transactionId),
+            ['form_params' => $data],
+            InvalidPaymentException::class
+        ));
+
+        if (!$this->isSuccessful($body)) {
+            throw $this->failed(InvalidPaymentException::class, $body, self::PAYMENT_REFUSALS);
+        }
+
+        // the page of the gateway does not tell about the code of the bank any more
+        $receipt = $this->createReceipt($body['bank_code'] ?? $transactionId)
+            ->detail($body)
+            ->withFacts(PaymentFacts::read(
+                amount: $body['amount'] ?? null,
+                referenceNumber: $body['bank_code'] ?? null,
+            ));
+
+        $this->requireInvoiceAmount($receipt);
+
+        return $receipt;
+    }
+
+    /**
+     * @param array<array-key, mixed> $body
+     */
+    private function isSuccessful(array $body): bool
+    {
+        return (string) ($body['status'] ?? '') === '1';
+    }
+
+    /**
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     * @param array<array-key, mixed>                                       $body
+     * @param list<int>                                                     $refusals
+     */
+    private function failed(
+        string $exception,
+        array $body,
+        array $refusals
+    ): PurchaseFailedException|InvalidPaymentException {
+        return $this->failure(
+            $exception,
+            empty($body['errorDescription']) ? 'خطای ناشناخته ای رخ داده است.' : $body['errorDescription'],
+            $body['errorCode'] ?? null,
+            $refusals,
+            self::UNCLEAR_CODES,
+        );
     }
 
     /**
@@ -140,19 +195,5 @@ class Poolam extends Driver
     protected function createReceipt(string|int $referenceId): Receipt
     {
         return new Receipt('poolam', $referenceId);
-    }
-
-    /**
-     * Trigger an exception
-     *
-     * @param $message
-     * @throws InvalidPaymentException
-     */
-    private function notVerified(string|null $message, int|string|null $status): void
-    {
-        if (empty($message)) {
-            throw new InvalidPaymentException('خطای ناشناخته ای رخ داده است.', (int)$status);
-        }
-        throw new InvalidPaymentException($message, (int)$status);
     }
 }
