@@ -9,10 +9,28 @@ use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\SortsAnswers;
 use stdClass;
 
+/**
+ * Yekpay, with the services of its page (last changed on 2024-09-26), read on 2026-12-26.
+ *
+ * The page has them at `https://gate.ypsapi.com`: set it as `normalBaseUrl` when the default does not answer.
+ *
+ * @see https://docs.yekpay.com/
+ */
 class Yekpay extends Driver
 {
+    use SortsAnswers;
+
+    private const int SUCCESS = 100;
+
+    /**
+     * The code of an order the gateway does not take: its currencies, or its amount.
+     */
+    private const array PURCHASE_REFUSALS = [-4, -5];
+
+    private const array UNCLEAR_CODES = [-100];
     public const string PURCHASE_URL = '/api/payment/server?wsdl';
     public const string PAYMENT_URL = '/api/payment/start/';
     public const string VERIFICATION_URL = '/api/payment/server?wsdl';
@@ -79,14 +97,19 @@ class Yekpay extends Driver
 
         $data->description = $description;
 
-        $response = json_decode($client->request($data));
+        $response = $this->read($client->request($data));
 
-        if ($response->Code != 100) {
-            //"Request failed with Error code: $response->Code and Error message: $response->Description";
-            throw new PurchaseFailedException($response->Description);
+        if ((int) ($response['Code'] ?? 0) !== self::SUCCESS || empty($response['Authority'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $response['Description'] ?? 'payment failed',
+                $response['Code'] ?? null,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
-        $this->invoice->transactionId($response->Authority);
+        $this->invoice->transactionId($response['Authority']);
 
         // return the transaction's id
         return $this->invoice->getTransactionId();
@@ -107,7 +130,7 @@ class Yekpay extends Driver
      *
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
+     * @throws \SoapFault
      */
     public function verify() : ReceiptInterface
     {
@@ -119,14 +142,31 @@ class Yekpay extends Driver
         $data->merchantId = $this->settings->merchantId;
         $data->authority = $this->invoice->getTransactionId() ?? $this->getRequest()->input('authority');
 
-        $response = json_decode($client->verify($data));
+        $response = $this->read($client->verify($data));
 
-        if ($response->Code != 100) {
-            $this->notVerified($response->message ?? 'payment failed', $response->Code);
+        if ((int) ($response['Code'] ?? 0) !== self::SUCCESS || empty($response['Reference'])) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $response['Description'] ?? $response['message'] ?? 'payment failed',
+                $response['Code'] ?? null,
+                [],
+                self::UNCLEAR_CODES
+            );
         }
 
-        //"Success Payment with reference: $response->Reference and message: $response->message";
-        return $this->createReceipt($response->Reference);
+        return $this->createReceipt($response['Reference'])->detail($response);
+    }
+
+    /**
+     * The fields of an answer, which is a JSON text inside the SOAP one.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function read(mixed $answer): array
+    {
+        $fields = is_string($answer) ? json_decode($answer, true) : null;
+
+        return is_array($fields) ? $fields : [];
     }
 
     /**
@@ -142,24 +182,8 @@ class Yekpay extends Driver
      *
      * @param $referenceId
      */
-    protected function createReceipt(string|int $referenceId) : ReceiptInterface
+    protected function createReceipt(string|int $referenceId) : Receipt
     {
         return new Receipt('yekpay', $referenceId);
-    }
-
-    /**
-     * Trigger an exception
-     *
-     * @param $message
-     * @param $status
-     *
-     * @throws InvalidPaymentException
-     */
-    private function notVerified(string|null $message, int|string|null $status): void
-    {
-        if ($message) {
-            throw new InvalidPaymentException($message, (int)$status);
-        }
-        throw new InvalidPaymentException('payment failed', (int)$status);
     }
 }
