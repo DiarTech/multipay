@@ -138,6 +138,7 @@ class PnaServicesTest extends ServiceTestCase
     {
         return [
             'not eligible' => [-1552, self::REFUSED],
+            'on its way' => [-1507, self::UNCLEAR],
             'the gateway failed' => [96, self::UNCLEAR],
             'an unknown code' => [-9999, self::PLAIN],
         ];

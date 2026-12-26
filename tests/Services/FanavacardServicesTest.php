@@ -41,6 +41,8 @@ class FanavacardServicesTest extends ServiceTestCase
         return [
             'a wrong password' => [['Result' => 'erAAS_InvalidUseridOrPass'], self::REFUSED],
             'an error of the gateway' => [['Result' => 'erMts_UnknownError'], self::UNCLEAR],
+            'to be asked again' => [['Result' => 'erScm_Repeat'], self::UNCLEAR],
+            'an unknown result' => [['Result' => 'erScm_Something'], self::PLAIN],
             'an unknown result' => [['Result' => 'what'], self::PLAIN],
             'a success without a token' => [['Result' => 'erSucceed'], self::UNCLEAR],
         ];

@@ -311,7 +311,9 @@ class Irankish extends Driver implements Inquirable, Reversible
         $code = $this->code($answer);
 
         // a payment that was reversed before is what was asked for
-        if (($answer['responseCode'] ?? null) !== self::SUCCESS && $code !== self::ALREADY_REVERSED) {
+        $isReversed = $this->isSuccessful($response) && ($answer['responseCode'] ?? null) === self::SUCCESS;
+
+        if (!$isReversed && $code !== self::ALREADY_REVERSED) {
             throw $this->failure(
                 InvalidRefundException::class,
                 $this->translateStatus($code),

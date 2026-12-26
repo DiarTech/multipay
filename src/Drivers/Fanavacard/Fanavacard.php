@@ -39,6 +39,28 @@ class Fanavacard extends Driver implements Reversible
     private const string REVERSED_BEFORE = 'erScm_OrgTransReversedBefore';
 
     /**
+     * The results of a token request that was not accepted: the settings of the merchant, or the data of the purchase.
+     */
+    private const array PURCHASE_REFUSALS = [
+        'erAAS_UseridOrPassIsRequired', 'erAAS_InvalidUseridOrPass', 'erAAS_InvalidUserType', 'erAAS_UserExpired',
+        'erAAS_UserNotActive', 'erAAS_UserTemporaryInActive', 'erAAS_UserPassMinLengthError',
+        'erAAS_UserPassMaxLengthError', 'erAAS_InvalidUserCertificate', 'erAAS_InvalidPasswordChars',
+        'erAAS_InvalidSession', 'erAAS_InvalidChannelId', 'erAAS_InvalidParam', 'erAAS_NotAllowedToService',
+        'erAAS_SessionIsExpired', 'erAAS_InvalidData', 'erAAS_InvalidSignature', 'erAAS_InvalidToken',
+        'erAAS_InvalidSourceIp', 'erMts_ParamIsNull', 'erMts_InvalidAmount', 'erMts_InvalidGoodsReferenceIdLen',
+        'erMts_InvalidMerchantGoodsReferenceIdLen', 'erMts_InvalidMobileNo', 'erMts_InvalidPorductId',
+        'erMts_InvalidRedirectUrl', 'erMts_InvalidRequestParam', 'erMts_InvalidReserveNum', 'erMts_InvalidSignature',
+        'erMts_InvalidTerminal', 'erMts_InvalidTransType', 'erMts_InvalidUseridOrPass', 'erScm_ParamIsNull',
+        'erScm_ParamItemIsNull', 'erScm_InvalidAcceptor', 'erScm_InvalidTerminal', 'erScm_NotBelongTerminalToAcceptor',
+        'erScm_InvalidAmount', 'erScm_InvalidTransType', 'erScm_InvalidReserveNum', 'erScm_InvalidSignature',
+        'erScm_InvalidRedirectUrl', 'erScm_InvalidParam', 'erScm_InvalidRequestParam', 'erScm_InvalidMobileNo',
+        'erScm_TransactionNotPermitted', 'erScm_InvalidParamLength', 'erScm_InvalidSourceIP',
+        'erScm_AcceptorWebInfoNotDefined', 'erScm_InvalidAcceptorStatus', 'erScm_InvalidTerminalStatus',
+        'erScm_InvalidUseridOrPass', 'erScm_UseridOrPassIsRequired', 'erScm_UserExpired', 'erScm_UserNotActive',
+        'erScm_NotAllowedToService', 'erScm_InvalidUserSourceIp',
+    ];
+
+    /**
      * The results of a payment that was not made, that is not known, or that was given back.
      */
     private const array PAYMENT_REFUSALS = [
@@ -53,10 +75,11 @@ class Fanavacard extends Driver implements Reversible
     ];
 
     /**
-     * What the results of a gateway or a switch that is out of order end with, after the name of the service.
+     * What the results of a gateway or a switch that is out of order, or that asks for the request again, end with after
+     * the name of the service.
      */
     private const string UNCLEAR_RESULTS = '/^er(AAS|Mts|Scm)_(UnknownError|AASError|SCMError|QueueStoreError'
-        .'|TimeoutFromSwitch|NotConnectSwitch|ProcessException|DBException)$/i';
+        .'|TimeoutFromSwitch|NotConnectSwitch|ProcessException|DBException|Repeat)$/i';
     /**
      * client
      */
@@ -130,6 +153,7 @@ class Fanavacard extends Driver implements Reversible
             throw new InvalidPaymentException('توکن بازگشتی از درگاه با توکن پرداخت مطابقت ندارد.');
         }
 
+        $reserveNumber = $this->getRequest()->input('ResNum');
         $param = ['Token' => $token, 'RefNum' => $this->getRequest()->input('RefNum')];
         $response_data = $this->send($this->settings->apiVerificationUrl, $param, InvalidPaymentException::class);
         $result = $this->resultOf($response_data);
@@ -142,7 +166,7 @@ class Fanavacard extends Driver implements Reversible
             throw $this->failed(InvalidPaymentException::class, $result, self::PAYMENT_REFUSALS);
         }
 
-        $receipt = $this->createReceipt($this->getRequest()->input('ResNum') ?? '');
+        $receipt = $this->createReceipt(is_scalar($reserveNumber) ? (string) $reserveNumber : '');
         $receipt->withFacts(PaymentFacts::read(
             amount: $response_data['Amount'] ?? null,
             referenceNumber: $this->getRequest()->input('CustomerRefNum'),
@@ -299,11 +323,10 @@ class Fanavacard extends Driver implements Reversible
         $result = $this->resultOf($response_data);
 
         if ($result !== self::SUCCEEDED || empty($response_data['Token'])) {
-            // every other result of a token request says why there is no token
             throw $this->failed(
                 PurchaseFailedException::class,
                 $result === self::SUCCEEDED ? '' : $result,
-                str_starts_with($result, 'er') ? [$result] : [],
+                self::PURCHASE_REFUSALS,
                 "cant get token |  {$result}"
             );
         }

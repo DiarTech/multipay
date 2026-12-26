@@ -90,6 +90,14 @@ class JibitServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testVerifyNeedsTheTransactionIdOfThePayment(): void
+    {
+        $payment = $this->payment([])->transactionId('');
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+        $this->assertSame([], $this->sent);
+    }
+
     public function testAPaymentIsVerifiedOnce(): void
     {
         $answers = [['status' => 'ALREADY_VERIFIED'], ['errors' => [['code' => 'payment.already_verified']]]];

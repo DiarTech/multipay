@@ -46,9 +46,10 @@ class Payping extends Driver implements Inquirable, Reversible
     private const array PAYMENT_REFUSALS = [121, 122, 127, 170];
 
     /**
-     * The codes of a payment that can not be reversed, or not any more.
+     * The codes of a payment that can not be reversed any more. Not 134, that it is not refundable: it may have been
+     * reversed before.
      */
-    private const array REVERSAL_REFUSALS = [121, 122, 127, 134, 135, 170];
+    private const array REVERSAL_REFUSALS = [121, 122, 127, 135, 170];
 
     /**
      * The codes of a gateway or a bank that is out of order, or still busy with the request.

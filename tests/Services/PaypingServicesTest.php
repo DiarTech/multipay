@@ -129,7 +129,8 @@ class PaypingServicesTest extends ServiceTestCase
     public static function reversalErrors(): array
     {
         return [
-            'not reversible' => [134, self::REFUSED],
+            // or it was reversed before
+            'not reversible' => [134, self::PLAIN],
             'too late' => [135, self::REFUSED],
             'being reversed' => [156, self::UNCLEAR],
             'an unknown code' => [999, self::PLAIN],

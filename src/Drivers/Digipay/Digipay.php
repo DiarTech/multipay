@@ -46,7 +46,7 @@ class Digipay extends Driver implements Settleable, Refundable
     /**
      * The results of a refund that is not done. 6024 is not one of them: there is another refund with the same id.
      */
-    private const array REFUND_REFUSALS = [1054, 1121, 6312, 6313, 9022, 9035, 9036, 10205];
+    private const array REFUND_REFUSALS = [1054, 1121, 6312, 6313, 9035, 9036, 10205];
 
     /**
      * The results of a gateway that has no connection, or that does not know either.
@@ -390,7 +390,8 @@ class Digipay extends Driver implements Settleable, Refundable
      *
      * A refund request needs its own id: the `refundKey` detail, or the `providerId` one without it. The gateway takes
      * the same id with the same data only once, so asking again after an unclear answer does not give the money back
-     * twice. An accepted request is not done yet. Its `type` is not always the one of the ticket: tell another one with
+     * twice. For the same reason every further refund of a payment needs another id: with the one of the refund before,
+     * the gateway answers with that refund and gives nothing back. An accepted request is not done yet. Its `type` is not always the one of the ticket: tell another one with
      * the `refundType` detail.
      *
      * @throws InvalidRefundException

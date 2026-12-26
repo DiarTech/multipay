@@ -66,6 +66,8 @@ class Pna extends Driver implements Inquirable, Reversible
      */
     private const array UNCLEAR_CODES = [
         6, 9, 19, 20, 22, 68, 82, 84, 90, 91, 92, 93, 95, 96, 97, 99, 200, -1000, -1003,
+        // the reversal is on its way to the bank
+        -1507,
     ];
 
     private const string UNKNOWN_ERROR =

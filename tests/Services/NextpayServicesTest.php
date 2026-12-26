@@ -39,6 +39,16 @@ class NextpayServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAPaymentWithoutAReferenceNumberHasTheTransactionId(): void
+    {
+        $receipt = $this->paymentWith('nextpay', [$this->answer(['code' => 0, 'amount' => 1000])])
+            ->amount(1000)
+            ->transactionId('trans-1')
+            ->verify();
+
+        $this->assertSame('trans-1', $receipt->getReferenceId());
+    }
+
     public function testItReversesAPaymentWithinTwentyMinutes(): void
     {
         $payment = $this->paymentWith('nextpay', [$this->answer(['code' => -90])])
@@ -66,6 +76,7 @@ class NextpayServicesTest extends ServiceTestCase
     {
         return [
             'it failed' => [-91, self::REFUSED],
+            'canceled, or reversed before' => [-4, self::PLAIN],
             'not enough money' => [-93, self::REFUSED],
             'an error on the way' => [-92, self::UNCLEAR],
             // the code of a verification says nothing about a reversal

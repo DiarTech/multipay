@@ -151,7 +151,8 @@ class DigipayServicesTest extends ServiceTestCase
         $result = static fn (int $status): Response => new Response(422, [], '{"result":{"status":'.$status.'}}');
 
         return [
-            'more than the payment' => [$result(9022), self::REFUSED],
+            // or the money was given back before
+            'more than the payment' => [$result(9022), self::PLAIN],
             'another refund with the same id' => [$result(6024), self::PLAIN],
             'the gateway failed' => [new Response(500), self::UNCLEAR],
             'no answer' => [new ConnectException('Timed out', new HttpRequest('POST', '/')), self::UNCLEAR],

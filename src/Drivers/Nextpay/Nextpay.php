@@ -42,10 +42,11 @@ class Nextpay extends Driver implements Reversible
     private const array PAYMENT_REFUSALS = [-2, -4, -34, -37];
 
     /**
-     * The codes of a payment that is not given back.
+     * The codes of a payment that is not given back. Not -2 and -4, that it is not paid or is canceled: it may have been
+     * reversed before.
      */
     private const array REVERSAL_REFUSALS = [
-        -2, -4, -20, -21, -22, -24, -29, -33, -34, -35, -37, -39, -40, -91, -93, -94,
+        -20, -21, -22, -24, -29, -33, -34, -35, -37, -39, -40, -91, -93, -94,
     ];
 
     /**
@@ -183,12 +184,16 @@ class Nextpay extends Driver implements Reversible
             );
         }
 
-        return $this->createReceipt($body['Shaparak_Ref_Id'])
+        $referenceNumber = $body['Shaparak_Ref_Id'] ?? null;
+
+        return $this->createReceipt(
+            is_scalar($referenceNumber) && (string) $referenceNumber !== '' ? $referenceNumber : (string) $transactionId
+        )
             ->detail($body)
             ->withFacts(PaymentFacts::read(
                 // the gateway tells its amounts in toman
                 amount: is_numeric($body['amount'] ?? null) ? $body['amount'] * 10 : null,
-                referenceNumber: $body['Shaparak_Ref_Id'],
+                referenceNumber: $referenceNumber,
                 cardNumber: $body['card_holder'] ?? null,
             ));
     }

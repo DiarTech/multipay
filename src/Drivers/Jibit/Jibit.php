@@ -52,7 +52,8 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
     ];
 
     /**
-     * What tells that a reversal was not accepted.
+     * What tells that a reversal was not accepted. `purchase.refunded` and `purchase.invalid_state` are not among them: the
+     * money may have been given back before.
      */
     private const array REVERSAL_REFUSALS = [
         'FAILED',
@@ -60,9 +61,7 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
         'reverse.is_not_enabled',
         'reverse.not_supported',
         'purchase.not_found',
-        'purchase.invalid_state',
         'purchase.not_reversible',
-        'purchase.refunded',
     ];
 
     /**
@@ -163,10 +162,10 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
      */
     public function verify(): ReceiptInterface
     {
-        $purchaseId = $this->invoice->getTransactionId();
+        $purchaseId = $this->requireTransactionId();
 
         $requestResult = $this->attempt(
-            fn (): mixed => $this->jibit->paymentVerify((string) $purchaseId),
+            fn (): mixed => $this->jibit->paymentVerify($purchaseId),
             InvalidPaymentException::class
         );
         $status = $requestResult['status'] ?? null;
@@ -189,7 +188,7 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
         $receipt = new Receipt('jibit', $purchaseId);
 
         try {
-            $purchase = $this->purchaseOf($this->jibit->getOrderById((string) $purchaseId), (string) $purchaseId);
+            $purchase = $this->purchaseOf($this->jibit->getOrderById($purchaseId), $purchaseId);
         } catch (PurchaseFailedException) {
             // the payment is verified by now, so a failed lookup of its card must not fail it
             $purchase = [];

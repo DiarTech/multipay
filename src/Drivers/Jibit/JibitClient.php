@@ -175,7 +175,7 @@ class JibitClient
 
         $result = $this->callApi('/tokens/refresh', $data, false);
 
-        if (empty($result['accessToken'])) {
+        if (empty($result['accessToken']) || empty($result['refreshToken'])) {
             throw new PurchaseFailedException('Refresh token encountered an error.');
         }
 
@@ -272,7 +272,7 @@ class JibitClient
 
         $result = $this->callApi('/tokens', $data);
 
-        if (empty($result['accessToken'])) {
+        if (empty($result['accessToken']) || empty($result['refreshToken'])) {
             throw new PurchaseFailedException('Token generation encoutered an error.');
         }
 
@@ -300,6 +300,6 @@ class JibitClient
         $this->generateToken();
         $data = [];
 
-        return $this->callApi('/purchases/' . $purchaseId . '/verify', $data, true, 0, 'GET');
+        return $this->callApi('/purchases/' . rawurlencode($purchaseId) . '/verify', $data, true, 0, 'GET');
     }
 }

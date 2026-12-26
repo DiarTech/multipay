@@ -149,6 +149,15 @@ class IrankishServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAReversalWithAContradictionIsNotDone(): void
+    {
+        $payment = $this->paymentWith('irankish', [
+            $this->answer(['responseCode' => '00', 'status' => false]),
+        ])->transactionId('token-1')->referenceId('333')->detail('systemTraceAuditNumber', '444');
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->reverse());
+    }
+
     public function testAReversalNeedsTheTraceNumber(): void
     {
         $payment = $this->paymentWith('irankish', [])->transactionId('token-1')->referenceId('1');
