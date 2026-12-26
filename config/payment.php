@@ -59,6 +59,8 @@ return [
             'password' => 'xxxxxxx',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'currency' => IranCurrency::TOMAN,
+            // false takes a callback without the `transactionAmount`, which the guide of the gateway does not have
+            'requireCallbackAmount' => true,
         ],
         'atipay' => [
             'normalBaseUrl' => 'https://mipg.atipay.net',
@@ -76,6 +78,7 @@ return [
             'currency' => IranCurrency::TOMAN,
             'callbackUrl' => 'http://yoursite.com/path/to',
             'description' => 'payment using asanpardakht',
+            'autoSettle' => true, // false leaves the settlement to settle(), so reverse() is possible
         ],
         'behpardakht' => [
             'normalBaseUrl' => 'https://bpm.shaparak.ir',
@@ -86,6 +89,11 @@ return [
             'description' => 'payment using behpardakht',
             'currency' => IranCurrency::TOMAN,
             'cumulativeDynamicPayStatus' => false,
+            'autoSettle' => true, // false leaves the settlement to settle()
+            'reverseUnsettled' => true, // give the money back when the gateway refuses to settle it
+            // refuse a callback about another order than the one of the uuid of the invoice; it needs the invoice to
+            // have the uuid it was purchased with
+            'checkOrderId' => false,
         ],
         'digipay' => [
             'apiPaymentUrl' => 'https://api.mydigipay.com', // with out '/' at the end
@@ -95,6 +103,8 @@ return [
             'client_secret' => '',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'currency' => IranCurrency::RIAL,
+            // false gives a whole payment back with a refund request: the reverse is not documented any more
+            'reverseWholeRefund' => true,
         ],
         'etebarino' => [
             'apiPurchaseUrl' => 'https://api.etebarino.com/public/merchant/request-payment',
@@ -184,6 +194,7 @@ return [
             'terminalCode' => '',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'currency' => IranCurrency::TOMAN,
+            'autoSettle' => true, // false leaves confirming the payment to settle(), so reverse() is possible
         ],
         'panapal' => [
             'normalBaseUrl' => 'https://paanapardakht.com',
@@ -216,6 +227,7 @@ return [
             'callbackUrl' => 'http://yoursite.com/path/to',
             'description' => 'payment using payping',
             'currency' => IranCurrency::TOMAN,
+            'isReversible' => false, // true lets reverse() take a payment back within 30 minutes
         ],
         'paystar' => [
             'normalBaseUrl' => 'https://core.paystar.ir',
@@ -241,6 +253,7 @@ return [
         ],
         'sadad' => [
             'normalBaseUrl' => 'https://sadad.shaparak.ir',
+            'verificationPath' => '/VPG/api/v0/Advice/Verify', // the guide of Sadad tells /api/v0/Advice/Verify
             'key' => '',
             'merchantId' => '',
             'terminalId' => '',
@@ -260,6 +273,7 @@ return [
         'saman' => [
             'normalBaseUrl' => 'https://sep.shaparak.ir',
             'merchantId' => '',
+            'username' => null, // of the reversal; the merchantId when null
             'password' => '',
             'callbackUrl' => '',
             'description' => 'payment using saman',
@@ -276,6 +290,7 @@ return [
             'apiGetToken' => 'https://sepehr.shaparak.ir:8081/V1/PeymentApi/GetToken',
             'apiPaymentUrl' => 'https://sepehr.shaparak.ir:8080/Pay',
             'apiVerificationUrl' => 'https://sepehr.shaparak.ir:8081/V1/PeymentApi/Advice',
+            'apiRollbackUrl' => 'https://sepehr.shaparak.ir:8081/V1/PeymentApi/Rollback',
             'terminalId' => '',
             'callbackUrl' => '',
             'description' => 'payment using sepehr(saderat)',
@@ -310,6 +325,12 @@ return [
             'description' => 'payment using zibal',
             'referer' => null,
             'currency' => IranCurrency::TOMAN,
+
+            // only for refund(), which takes the money from the bank account that is connected to the panel
+            'platformBaseUrl' => 'https://api.zibal.ir',
+            'accessToken' => '',
+            'refundAccountId' => '',
+            'tryReverse' => false, // try the free reversal of the whole payment first
         ],
         'sepordeh' => [
             'normalBaseUrl' => 'https://sepordeh.com',
@@ -355,6 +376,12 @@ return [
             'merchantId' => '',
             'description' => 'payment using Vandar',
             'currency' => IranCurrency::TOMAN,
+            'version' => 'v3', // can be v3, v4
+
+            // only for refund(); the access token lives for 5 days, renew it in your application
+            'apiBaseUrl' => 'https://api.vandar.io',
+            'business' => '', // the English name of the business in the panel
+            'accessToken' => '',
         ],
         'vibe' => [
             'apiUrl' => 'https://credit.vibe.ir/merchants',

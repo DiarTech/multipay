@@ -18,7 +18,10 @@ class FeatureTest extends TestCase
     /**
      * The methods a contract has beside the one that runs its feature.
      */
-    private const array OTHER_METHODS = ['refund' => ['supportsPartialRefunds']];
+    private const array OTHER_METHODS = [
+        'refund' => ['supportsPartialRefunds'],
+        'reverse' => ['reversalMinutes'],
+    ];
 
     #[DataProvider('features')]
     public function testEachFeatureHasASmallContract(Feature $feature): void

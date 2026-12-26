@@ -87,6 +87,13 @@ class PaymentFeaturesTest extends TestCase
         $this->assertTrue($this->manager()->via('exploding-feature')->supportsPartialRefunds());
     }
 
+    public function testItTellsForHowLongTheDriverReversesAPayment(): void
+    {
+        $this->assertSame(30, $this->manager()->via('feature')->reversalMinutes());
+        $this->assertSame(30, $this->manager()->via('exploding-feature')->reversalMinutes());
+        $this->assertNull($this->manager()->via('bar')->reversalMinutes());
+    }
+
     public function testItRefundsTheGivenAmount(): void
     {
         $payment = $this->manager()->via('feature');

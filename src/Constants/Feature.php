@@ -7,6 +7,7 @@ use Shetabit\Multipay\Contracts\DriverInterface;
 use Shetabit\Multipay\Contracts\EligibilityCheckable;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Contracts\Updatable;
 
@@ -23,6 +24,7 @@ enum Feature: string
     case SETTLE = 'settle';
     case CANCEL = 'cancel';
     case REFUND = 'refund';
+    case REVERSE = 'reverse';
     case UPDATE = 'update';
 
     /**
@@ -38,6 +40,7 @@ enum Feature: string
             self::SETTLE => Settleable::class,
             self::CANCEL => Cancelable::class,
             self::REFUND => Refundable::class,
+            self::REVERSE => Reversible::class,
             self::UPDATE => Updatable::class,
         };
     }

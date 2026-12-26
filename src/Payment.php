@@ -2,14 +2,18 @@
 
 namespace Shetabit\Multipay;
 
+use Closure;
 use Shetabit\Multipay\Constants\Feature;
 use Shetabit\Multipay\Contracts\Cancelable;
 use Shetabit\Multipay\Contracts\DriverInterface;
 use Shetabit\Multipay\Contracts\EligibilityCheckable;
+use Shetabit\Multipay\Contracts\GatewayRefusal;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
+use Shetabit\Multipay\Contracts\UnclearAnswer;
 use Shetabit\Multipay\Contracts\Updatable;
 use Shetabit\Multipay\Exceptions\DriverNotFoundException;
 use Shetabit\Multipay\Exceptions\FeatureNotSupportedException;
@@ -18,10 +22,17 @@ use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\TimeoutException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
+use Shetabit\Multipay\Exceptions\UnclearPurchaseException;
+use Shetabit\Multipay\Exceptions\UnclearRefundException;
+use Shetabit\Multipay\Http\Traffic;
 use Shetabit\Multipay\Traits\HasPaymentEvents;
 use Shetabit\Multipay\Traits\InteractsWithRedirectionForm;
+use GuzzleHttp\Exception\GuzzleException;
 use ReflectionClass;
 use Exception;
+use SoapFault;
+use Throwable;
 
 /**
  * The payment that is being worked on: create one for every payment, and never share one between requests.
@@ -62,12 +73,18 @@ class Payment
     protected Request|null $request = null;
 
     /**
+     * What went between the driver and its gateway during the current step.
+     */
+    private readonly Traffic $traffic;
+
+    /**
      * PaymentManager constructor.
      *
      * @throws \Exception
      */
     public function __construct(array $config = [])
     {
+        $this->traffic = new Traffic();
         $this->config = $config === [] ? $this->loadDefaultConfig() : $config;
         $this->invoice(new Invoice());
         $this->via($this->config['default']);
@@ -219,7 +236,11 @@ class Payment
         $this->driverInstance = $this->getFreshDriverInstance();
 
         //purchase the invoice
-        $transactionId = $this->driverInstance->purchase();
+        $transactionId = $this->step(
+            $this->driverInstance->purchase(...),
+            PurchaseFailedException::class,
+            UnclearPurchaseException::class
+        );
 
         if ($finalizeCallback !== null) {
             $finalizeCallback($this->driverInstance, $transactionId);
@@ -255,7 +276,14 @@ class Payment
             $this->driverInstance->getInvoice()
         );
 
-        return $this->prepareRedirectionForm($this->driverInstance->pay());
+        // some gateways only get to know the purchase when the payer is sent to them
+        $form = $this->step(
+            $this->driverInstance->pay(...),
+            PurchaseFailedException::class,
+            UnclearPurchaseException::class
+        );
+
+        return $this->prepareRedirectionForm($form);
     }
 
     /**
@@ -268,7 +296,11 @@ class Payment
     public function verify(callable|null $finalizeCallback = null) : ReceiptInterface
     {
         $this->driverInstance = $this->getDriverInstance();
-        $receipt = $this->driverInstance->verify();
+        $receipt = $this->step(
+            $this->driverInstance->verify(...),
+            InvalidPaymentException::class,
+            UnclearPaymentException::class
+        );
         $this->driverInstance->getInvoice()->referenceId($receipt->getReferenceId());
 
         if ($finalizeCallback !== null) {
@@ -338,7 +370,7 @@ class Payment
         $driver = $this->driverSupporting(Feature::INQUIRY);
         assert($driver instanceof Inquirable);
 
-        return $driver->inquiry();
+        return $this->step($driver->inquiry(...), InvalidPaymentException::class, UnclearPaymentException::class);
     }
 
     /**
@@ -352,7 +384,11 @@ class Payment
         $driver = $this->driverSupporting(Feature::CHECK_ELIGIBILITY);
         assert($driver instanceof EligibilityCheckable);
 
-        return $driver->checkEligibility();
+        return $this->step(
+            $driver->checkEligibility(...),
+            InvalidPaymentException::class,
+            UnclearPaymentException::class
+        );
     }
 
     /**
@@ -366,7 +402,7 @@ class Payment
         $driver = $this->driverSupporting(Feature::SETTLE);
         assert($driver instanceof Settleable);
 
-        return $driver->settle();
+        return $this->step($driver->settle(...), InvalidPaymentException::class, UnclearPaymentException::class);
     }
 
     /**
@@ -380,7 +416,7 @@ class Payment
         $driver = $this->driverSupporting(Feature::CANCEL);
         assert($driver instanceof Cancelable);
 
-        return $driver->cancel();
+        return $this->step($driver->cancel(...), InvalidPaymentException::class, UnclearPaymentException::class);
     }
 
     /**
@@ -396,7 +432,45 @@ class Payment
         $driver = $this->driverSupporting(Feature::REFUND);
         assert($driver instanceof Refundable);
 
-        return $driver->refund($amount);
+        return $this->step(
+            static fn (): ReceiptInterface => $driver->refund($amount),
+            InvalidRefundException::class,
+            UnclearRefundException::class
+        );
+    }
+
+    /**
+     * Take the whole payment back while the gateway still allows it, which it only does for a short while.
+     *
+     * @throws FeatureNotSupportedException
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $driver = $this->driverSupporting(Feature::REVERSE);
+        assert($driver instanceof Reversible);
+
+        return $this->step($driver->reverse(...), InvalidRefundException::class, UnclearRefundException::class);
+    }
+
+    /**
+     * For how many minutes after the payment the gateway of the current driver accepts a reversal, or null when the
+     * driver has no reversal or the documentation of its gateway does not tell.
+     *
+     * Like supports(), it only looks at the class of the driver, without creating it.
+     *
+     * @throws DriverNotFoundException
+     */
+    public function reversalMinutes(): int|null
+    {
+        if (!$this->supports(Feature::REVERSE)) {
+            return null;
+        }
+
+        $driver = $this->config['map'][$this->driver];
+        assert(is_a($driver, Reversible::class, true));
+
+        return $driver::reversalMinutes();
     }
 
     /**
@@ -410,7 +484,7 @@ class Payment
         $driver = $this->driverSupporting(Feature::UPDATE);
         assert($driver instanceof Updatable);
 
-        return $driver->update();
+        return $this->step($driver->update(...), InvalidPaymentException::class, UnclearPaymentException::class);
     }
 
     /**
@@ -481,9 +555,84 @@ class Payment
     {
         $this->validateDriver();
         $class = $this->config['map'][$this->driver];
-        $driver = new $class($this->invoice, $this->settings);
+        $driver = new $class($this->invoice, $this->watchedSettings());
 
         return $this->request instanceof Request ? $driver->request($this->request) : $driver;
+    }
+
+    /**
+     * The settings of the driver, with the `http` setting it shares with the other drivers, whose requests are watched.
+     */
+    private function watchedSettings() : array
+    {
+        $settings = $this->settings;
+        $http = $settings['http'] ?? [];
+
+        // the setting of a custom driver that means something else by it
+        if (!is_array($http)) {
+            return $settings;
+        }
+
+        $http = array_replace($this->config['http'] ?? [], $http);
+        $http['handler'] = $this->traffic->watch($http['handler'] ?? null);
+
+        return ['http' => $http] + $settings;
+    }
+
+    /**
+     * Let the driver do a step of the payment, and tell a step without a clear answer from one that failed.
+     *
+     * When the driver gives up on its gateway, the last answer of the gateway decides: a timeout, an error of the
+     * server and an empty or broken answer say nothing about the payment. What the driver itself recognized, as a
+     * refusal or otherwise, stays as it is, and so does what failed before a request was sent.
+     *
+     * @template T
+     *
+     * @param Closure(): T            $step
+     * @param class-string<Throwable> $failed  what the driver throws when the step fails
+     * @param class-string<Throwable> $unclear what is thrown when nobody knows whether the step succeeded
+     *
+     * @return T
+     *
+     * @throws Throwable
+     */
+    private function step(Closure $step, string $failed, string $unclear) : mixed
+    {
+        $this->traffic->reset();
+
+        try {
+            return $step();
+        } catch (GatewayRefusal|UnclearAnswer $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            $isPlain = in_array($exception::class, [$failed, InvalidPaymentException::class], true);
+            $isRecognized = $isPlain ? $this->traffic->isAnswered() : is_a($exception, $failed);
+
+            if ($isRecognized || (!$this->traffic->isSent() && !$this->isUnreachable($exception))) {
+                throw $exception;
+            }
+
+            // the messages of the clients hold the url and a part of the answer, so they stay out of this one
+            throw new $unclear(
+                $isPlain ? $exception->getMessage() : 'The gateway could not be reached, or gave no clear answer.',
+                $isPlain ? $exception->getCode() : 0,
+                $exception
+            );
+        }
+    }
+
+    /**
+     * Whether the driver failed because its client could not get an answer of the gateway.
+     */
+    private function isUnreachable(Throwable $exception) : bool
+    {
+        for ($cause = $exception; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof GuzzleException || $cause instanceof SoapFault) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

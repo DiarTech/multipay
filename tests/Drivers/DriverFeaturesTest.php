@@ -79,9 +79,17 @@ class DriverFeaturesTest extends TestCase
     public static function featuresOfTheDrivers(): array
     {
         return [
-            'asanpardakht' => ['asanpardakht', [Feature::CANCEL, Feature::REFUND]],
+            'asanpardakht' => ['asanpardakht', [
+                Feature::INQUIRY,
+                Feature::SETTLE,
+                Feature::CANCEL,
+                Feature::REFUND,
+                Feature::REVERSE,
+            ]],
             'bajet' => ['bajet', [Feature::INQUIRY]],
+            'behpardakht' => ['behpardakht', [Feature::INQUIRY, Feature::SETTLE, Feature::REFUND, Feature::REVERSE]],
             'digipay' => ['digipay', [Feature::SETTLE, Feature::REFUND]],
+            'irankish' => ['irankish', [Feature::INQUIRY, Feature::REVERSE]],
             'snapppay' => ['snapppay', [
                 Feature::INQUIRY,
                 Feature::CHECK_ELIGIBILITY,
@@ -90,6 +98,9 @@ class DriverFeaturesTest extends TestCase
                 Feature::REFUND,
                 Feature::UPDATE,
             ]],
+            'sepordeh' => ['sepordeh', [Feature::INQUIRY]],
+            'shepa' => ['shepa', [Feature::REFUND]],
+            'toman' => ['toman', [Feature::INQUIRY, Feature::CANCEL]],
             'torobpay' => ['torobpay', [
                 Feature::INQUIRY,
                 Feature::CHECK_ELIGIBILITY,
@@ -98,8 +109,20 @@ class DriverFeaturesTest extends TestCase
                 Feature::REFUND,
                 Feature::UPDATE,
             ]],
+            'fanavacard' => ['fanavacard', [Feature::REVERSE]],
+            'jibit' => ['jibit', [Feature::INQUIRY, Feature::REFUND, Feature::REVERSE]],
+            'nextpay' => ['nextpay', [Feature::REVERSE]],
+            'pasargad' => ['pasargad', [Feature::INQUIRY, Feature::SETTLE, Feature::REVERSE]],
+            'payping' => ['payping', [Feature::INQUIRY, Feature::REVERSE]],
+            'paystar' => ['paystar', [Feature::INQUIRY]],
+            'pna' => ['pna', [Feature::INQUIRY, Feature::REVERSE]],
+            'saman' => ['saman', [Feature::REVERSE]],
+            'sep' => ['sep', [Feature::REVERSE]],
+            'sepehr' => ['sepehr', [Feature::REVERSE]],
+            'vandar' => ['vandar', [Feature::INQUIRY, Feature::REFUND]],
             'xendit' => ['xendit', [Feature::INQUIRY]],
-            'zarinpal' => ['zarinpal', [Feature::INQUIRY, Feature::REFUND]],
+            'zarinpal' => ['zarinpal', [Feature::INQUIRY, Feature::REFUND, Feature::REVERSE]],
+            'zibal' => ['zibal', [Feature::INQUIRY, Feature::REFUND]],
             'local' => ['local', []],
         ];
     }
@@ -114,10 +137,15 @@ class DriverFeaturesTest extends TestCase
     {
         return [
             'asanpardakht' => ['asanpardakht', false],
+            'behpardakht' => ['behpardakht', true],
             'digipay' => ['digipay', true],
+            'shepa' => ['shepa', false],
             'snapppay' => ['snapppay', false],
             'torobpay' => ['torobpay', false],
+            'jibit' => ['jibit', true],
+            'vandar' => ['vandar', true],
             'zarinpal' => ['zarinpal', false],
+            'zibal' => ['zibal', true],
             'a driver without refunds' => ['bajet', false],
         ];
     }
