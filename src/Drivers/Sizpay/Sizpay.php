@@ -5,16 +5,48 @@ namespace Shetabit\Multipay\Drivers\Sizpay;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
+/**
+ * Sizpay, with the fields of its SOAP document, version 1.011.990811, and the codes of its table of 990327, both read
+ * on 2026-12-26.
+ *
+ * The document calls the services `GetToken` and `Confirm`; this driver has always used `GetToken2` and `Confirm2`,
+ * which it does not tell about.
+ *
+ * @see https://www.sizpay.ir/docs/downloads
+ */
 class Sizpay extends Driver
 {
     use HasIranCurrency;
+    use SortsAnswers;
+
+    private const array SUCCESS = ['0', '00'];
+
+    private const string PREVIOUSLY_VERIFIED = '1024';
+
+    /**
+     * The codes of an amount the gateway does not take.
+     */
+    private const array PURCHASE_REFUSALS = [1005, 1006];
+
+    /**
+     * The codes of a payment that was canceled, is not known, or went back to the payer before it was verified.
+     */
+    private const array PAYMENT_REFUSALS = [1018, 1021, 1023, 1026];
+
+    /**
+     * The codes of a gateway that is out of order or does not know.
+     */
+    private const array UNCLEAR_CODES = [1000, 1012, 1013, 1017, 9999];
 
     public const string PURCHASE_URL = '/KimiaIPGRouteService.asmx?WSDL';
     public const string PAYMENT_URL = '/Route/Payment';
@@ -63,15 +95,20 @@ class Sizpay extends Driver
             'AppExtraInf' => '',
             'SignData' => $this->settings->SignData
         ])->GetToken2Result;
-        $result = json_decode($response);
+        $result = $this->read($response);
 
-        if (! isset($result->ResCod) || ! in_array($result->ResCod, ['0', '00'])) {
+        if (! $this->isSuccessful($result) || empty($result['Token'])) {
             // error has happened
-            $message = $result->Message ?? 'خطای ناشناخته رخ داده';
-            throw new PurchaseFailedException($message);
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $result['Message'] ?? 'خطای ناشناخته رخ داده',
+                $result['ResCod'] ?? null,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
-        $this->invoice->transactionId($result->Token);
+        $this->invoice->transactionId($result['Token']);
 
         // return the transaction's id
         return $this->invoice->getTransactionId();
@@ -97,18 +134,26 @@ class Sizpay extends Driver
     }
 
     /**
-     * Verify payment
-     *
+     * Verify payment, which the gateway accepts within 10 minutes of it: the payer gets the money of an unverified
+     * payment back.
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
+     * @throws \SoapFault
      */
     public function verify() : ReceiptInterface
     {
         $resCode = $this->getRequest()->input('ResCod');
-        if (! in_array($resCode, ['0', '00'])) {
+        if (! in_array($resCode, self::SUCCESS)) {
             $message = 'پرداخت توسط کاربر لغو شد';
             throw new InvalidPaymentException($message);
+        }
+
+        // the token comes with the browser of the payer, and has to be the one of the invoice
+        $token = $this->getRequest()->input('Token');
+        $transactionId = (string) $this->invoice->getTransactionId();
+
+        if (! is_scalar($token) || ($transactionId !== '' && (string) $token !== $transactionId)) {
+            throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
         }
 
         $data = [
@@ -116,20 +161,64 @@ class Sizpay extends Driver
             'TerminalID'  => $this->settings->terminal,
             'UserName'    => $this->settings->username,
             'Password'    => $this->settings->password,
-            'Token'       => $this->getRequest()->input('Token'),
+            'Token'       => $token,
             'SignData'    => $this->settings->SignData
         ];
 
         $client = $this->newSoapClient($this->buildUrl(self::VERIFICATION_URL));
         $response = $client->Confirm2($data)->Confirm2Result;
-        $result = json_decode($response);
+        $result = $this->read($response);
+        $code = (string) ($result['ResCod'] ?? '');
+        $message = $result['Message'] ?? 'خطا در انجام عملیات رخ داده است';
 
-        if (! isset($result->ResCod) || ! in_array($result->ResCod, ['0', '00'])) {
-            $message = $result->Message ?? 'خطا در انجام عملیات رخ داده است';
-            throw new InvalidPaymentException($message, (int)($result->ResCod ?? 0));
+        if ($code === self::PREVIOUSLY_VERIFIED) {
+            throw new PreviouslyVerifiedException($message, (int) $code);
         }
 
-        return $this->createReceipt($result->RefNo);
+        if (! $this->isSuccessful($result) || empty($result['RefNo'])) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $message,
+                $code,
+                self::PAYMENT_REFUSALS,
+                // a success without its reference number is no clear one
+                [...self::UNCLEAR_CODES, ...self::SUCCESS]
+            );
+        }
+
+        $receipt = $this->createReceipt($result['RefNo'])
+            ->detail(array_diff_key($result, ['Token' => true]))
+            ->withFacts(PaymentFacts::read(
+                amount: $result['Amount'] ?? null,
+                referenceNumber: $result['RefNo'],
+                cardNumber: $result['CardNo'] ?? null,
+                // the two names the document has for it
+                paidAt: $result['TransDate'] ?? $result['TarnsDate'] ?? null,
+            ));
+
+        $this->requireInvoiceAmount($receipt);
+
+        return $receipt;
+    }
+
+    /**
+     * The fields of an answer, which is a JSON text inside the SOAP one.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function read(mixed $answer): array
+    {
+        $fields = is_string($answer) ? json_decode($answer, true) : null;
+
+        return is_array($fields) ? $fields : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $result
+     */
+    private function isSuccessful(array $result): bool
+    {
+        return in_array((string) ($result['ResCod'] ?? ''), self::SUCCESS, true);
     }
 
     /**
