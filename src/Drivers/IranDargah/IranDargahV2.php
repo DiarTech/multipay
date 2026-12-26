@@ -225,9 +225,12 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     /**
      * Give the payment, or a part of it, back.
      *
-     * Set a `refundKey` detail, an own id for each refund, before you repeat one without a clear answer: the gateway
-     * takes the same id only once within 24 hours. A refund that failed needs another one. The `refundDescription` detail
-     * is the reason it asks for.
+     * It needs a `refundKey` detail, an own id for each refund: repeat one without a clear answer with the same key, which
+     * the gateway takes only once within 24 hours. The `refundDescription` detail is the reason it asks for.
+     *
+     * The gateway makes the refund first, and sends it to the bank with a second request. When only that one fails, the
+     * exception has the id of the refund: give it as the `refundId` detail, with another `refundKey`, to send the same
+     * refund again instead of making a second one.
      *
      * The bank can leave the refund open: that is no clear answer, so it fails with an UnclearRefundException.
      *
@@ -236,14 +239,51 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     public function refund(int|float|null $amount = null): ReceiptInterface
     {
         $authority = $this->requireTransactionId(InvalidRefundException::class);
-        $key = $this->invoice->getDetail('refundKey') ?? bin2hex(random_bytes(16));
+        $key = $this->invoice->getDetail('refundKey');
 
         if (!is_scalar($key) || (string) $key === '') {
-            throw new InvalidRefundException('The "refundKey" of the refund is no text.');
+            throw new InvalidRefundException('The "refundKey" detail, an own id for the refund, is missing.');
         }
 
         // the same key for the refunds of two payments has to stay two refunds
         $key = $authority.'|'.$key;
+        $refundId = $this->invoice->getDetail('refundId');
+        $refund = $refundId === null ? $this->makeRefund($authority, $key, $amount) : ['refund_id' => $refundId];
+        $refundId = $refund['refund_id'];
+
+        if (!is_numeric($refundId)) {
+            throw new InvalidRefundException('The "refundId" of the refund is no number.');
+        }
+
+        // the first request only makes the refund, and this one sends it to the bank
+        try {
+            $body = $this->fields($this->send(
+                'POST',
+                self::REFUND_URL.'/'.(int) $refundId.'/process',
+                InvalidRefundException::class,
+                key: $this->keyOf('process', $key)
+            ));
+
+            if (($body['success'] ?? null) !== true) {
+                throw $this->failed(InvalidRefundException::class, $body, []);
+            }
+        } catch (InvalidRefundException $exception) {
+            throw $exception->withRefundId((int) $refundId);
+        }
+
+        return $this->createReceipt($this->invoice->getReferenceId() ?? $authority)
+            ->detail([...$refund, ...$this->dataOf($body, 'refund')]);
+    }
+
+    /**
+     * Make the refund at the gateway, which does not send it to the bank yet.
+     *
+     * @return array<array-key, mixed> the refund, with its `refund_id`
+     *
+     * @throws InvalidRefundException
+     */
+    private function makeRefund(string $authority, string $key, int|float|null $amount): array
+    {
         $data = [
             'authority' => $authority,
             'reason' => $this->invoice->getDetail('refundDescription') ?? 'بازگشت وجه به درخواست پذیرنده',
@@ -261,26 +301,12 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
             $this->keyOf('refund', $key)
         ));
         $refund = $this->dataOf($body, 'refund');
-        $refundId = $refund['refund_id'] ?? null;
 
-        if (!is_numeric($refundId)) {
+        if (!is_numeric($refund['refund_id'] ?? null)) {
             throw $this->failed(InvalidRefundException::class, $body, []);
         }
 
-        // the first request only makes the refund, and this one sends it to the bank
-        $body = $this->fields($this->send(
-            'POST',
-            self::REFUND_URL.'/'.(int) $refundId.'/process',
-            InvalidRefundException::class,
-            key: $this->keyOf('process', $key)
-        ));
-
-        if (($body['success'] ?? null) !== true) {
-            throw $this->failed(InvalidRefundException::class, $body, []);
-        }
-
-        return $this->createReceipt($this->invoice->getReferenceId() ?? $authority)
-            ->detail([...$refund, ...$this->dataOf($body, 'refund')]);
+        return $refund;
     }
 
     public static function supportsPartialRefunds(): bool

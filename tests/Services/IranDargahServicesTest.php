@@ -2,9 +2,13 @@
 
 namespace Shetabit\Multipay\Tests\Services;
 
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request as HttpRequest;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Payment;
 
@@ -160,7 +164,7 @@ class IranDargahServicesTest extends ServiceTestCase
     #[DataProvider('secondCodes')]
     public function testTheSecondVersionSortsItsCodes(string $step, int $code, string $kind): void
     {
-        $payment = $this->second([], self::error($code));
+        $payment = $this->second([], self::error($code))->detail('refundKey', 'refund-1');
 
         $this->assertSame($code, $this->assertFails($kind, static fn () => $payment->{$step}())->getCode());
     }
@@ -246,6 +250,63 @@ class IranDargahServicesTest extends ServiceTestCase
 
         $this->assertSame(202, $this->assertFails(self::UNCLEAR, static fn () => $payment->refund(40000))->getCode());
         $this->assertCount(2, $this->sent);
+    }
+
+    #[DataProvider('failuresToSendTheRefund')]
+    public function testARefundThatWasMadeButNotSentHasItsId(Response|\Throwable $answer, string $kind): void
+    {
+        $payment = $this->paymentWith('irandargahv2', [
+            $this->answer(['success' => true, 'data' => ['refund' => ['refund_id' => 7]]]),
+            $answer,
+        ])->amount(100000)->transactionId('authority-1')->detail('refundKey', 'refund-1');
+        $exception = $this->assertFails($kind, static fn () => $payment->refund(40000));
+
+        $this->assertInstanceOf(InvalidRefundException::class, $exception);
+        $this->assertSame(7, $exception->getRefundId());
+    }
+
+    public static function failuresToSendTheRefund(): array
+    {
+        return [
+            'the bank left it open' => [new Response(202, [], '{"success":false}'), self::UNCLEAR],
+            'an error of the server' => [new Response(503), self::UNCLEAR],
+            'no answer' => [new ConnectException('Timed out', new HttpRequest('POST', '/')), self::UNCLEAR],
+            'it failed' => [
+                new Response(400, [], '{"success":false,"message":"Previous request failed."}'),
+                self::PLAIN,
+            ],
+        ];
+    }
+
+    public function testARefundThatWasMadeCanBeSentAgain(): void
+    {
+        $payment = $this->paymentWith('irandargahv2', [
+            $this->answer(['success' => true, 'data' => ['reference' => 'bank-1']]),
+        ])->amount(100000)->transactionId('authority-1')->detail(['refundKey' => 'refund-2', 'refundId' => 7]);
+        $receipt = $payment->refund(40000);
+
+        $this->assertCount(1, $this->sent, 'no second refund is made');
+        $this->assertStringEndsWith('/v2/refunds/7/process', $this->sentUrl());
+        $this->assertSame(7, $receipt->getDetail('refund_id'));
+    }
+
+    #[DataProvider('refundsThatCanNotBeSent')]
+    public function testARefundNeedsItsOwnKey(array $details): void
+    {
+        $payment = $this->paymentWith('irandargahv2', [])
+            ->amount(100000)->transactionId('authority-1')->detail($details);
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->refund());
+        $this->assertSame([], $this->sent);
+    }
+
+    public static function refundsThatCanNotBeSent(): array
+    {
+        return [
+            'no key' => [[]],
+            'a list as the key' => [['refundKey' => ['refund-1']]],
+            'no number as the id' => [['refundKey' => 'refund-1', 'refundId' => '7/../8']],
+        ];
     }
 
     public function testTheFirstVersionGivesNoReceiptOfARepeatedPaymentOfTheCallbackAlone(): void

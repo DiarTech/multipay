@@ -627,11 +627,15 @@ class Payment
                 throw $exception;
             }
 
-            throw new $unclear(
+            $failure = new $unclear(
                 $isPlain ? $exception->getMessage() : 'The gateway could not be reached, or gave no clear answer.',
                 $isPlain ? $exception->getCode() : 0,
                 $exception
             );
+
+            throw $failure instanceof InvalidRefundException && $exception instanceof InvalidRefundException
+                ? $failure->withRefundId($exception->getRefundId())
+                : $failure;
         } finally {
             // the answer holds data of the payer
             $this->traffic->reset();
