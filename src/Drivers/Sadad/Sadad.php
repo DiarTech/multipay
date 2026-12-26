@@ -4,20 +4,51 @@ namespace Shetabit\Multipay\Drivers\Sadad;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
-use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use DateTimeZone;
 use DateTime;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * Sadad, with the services of its guide, version 1.11 (1401/06/07), read on 2026-12-26.
+ *
+ * @see https://sadadpsp.ir/dargah-pardakht
+ */
 class Sadad extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
 
+    private const int ALREADY_VERIFIED = 100;
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [
+        3, 23, 58, 61, 1000, 1001, 1003, 1004, 1005, 1011, 1012, 1017, 1018, 1019, 1020, 1023, 1024, 1025, 1026, 1027,
+        1028, 1029, 1030, 1031, 1032, 1033, 1036, 1037, 1040, 1053, 1055, 1072, 1101, 1103, 1104, 1105,
+    ];
+
+    /**
+     * The codes of a payment that was given back.
+     *
+     * The code of a payment that is too old, 101, is not one of them: it may have been verified in time. Neither is -1,
+     * which is about wrong parameters too.
+     */
+    private const array PAYMENT_REFUSALS = [1105];
+
+    /**
+     * The codes of a gateway that is out of order.
+     */
+    private const array UNCLEAR_CODES = [1002, 1006, 1015, 1056, 1058, 1061, 1064, 1065, 1066, 1068];
     public const string PAYMENT_BY_MULTI_IDENTITY_URL = '/VPG/api/v0/PaymentByMultiIdentityRequest';
     public const string PAYMENT_BY_IDENTITY_URL = '/api/v0/PaymentByIdentity/PaymentRequest';
     public const string PAYMENT_URL = '/api/v0/Request/PaymentRequest';
@@ -39,7 +70,7 @@ class Sadad extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -48,7 +79,6 @@ class Sadad extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function purchase(): string|int|null
     {
@@ -108,31 +138,24 @@ class Sadad extends Driver
             $data['MultiIdentityData'] = ['MultiIdentityRows' => $multiIdentityRows];
         }
 
-        $response = $this
-            ->client
-            ->request(
-                'POST',
-                $this->getPaymentUrl(),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Content-Type' => 'application/json',
-                        'User-Agent' => '',
-                    ],
-                    'http_errors' => false,
-                ]
-            );
-
-        $body = @json_decode($response->getBody()->getContents());
-        if (empty($body)) {
+        $body = $this->send($this->getPaymentUrl(), $data, PurchaseFailedException::class);
+        if ($body === []) {
             throw new PurchaseFailedException('دسترسی به صفحه مورد نظر امکان پذیر نمی باشد.');
         }
 
-        if ($body->ResCode != 0) {
-            throw new PurchaseFailedException($body->Description);
+        $resCode = $this->resCode($body);
+
+        if ($resCode !== '0' || empty($body['Token'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                is_string($body['Description'] ?? null) ? $body['Description'] : $this->translateStatus($resCode),
+                $resCode,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
-        $this->invoice->transactionId($body->Token);
+        $this->invoice->transactionId($body['Token']);
 
         // return the transaction's id
         return $this->invoice->getTransactionId();
@@ -154,7 +177,6 @@ class Sadad extends Driver
      *
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify() : ReceiptInterface
     {
@@ -163,7 +185,7 @@ class Sadad extends Driver
         $resCode = $this->getRequest()->input('ResCode');
 
         if ($resCode != 0) {
-            throw new InvalidPaymentException($this->translateStatus($resCode), $resCode);
+            throw new InvalidPaymentException($this->translateStatus($resCode), (int) $resCode);
         }
 
         $data = [
@@ -171,43 +193,79 @@ class Sadad extends Driver
             'SignData' => $this->encrypt_pkcs7($token, $key)
         ];
 
-        $response = $this
-            ->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::VERIFICATION_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Content-Type' => 'application/json',
-                        'User-Agent' => '',
-                    ],
-                    'http_errors' => false,
-                ]
+        $url = $this->buildUrl($this->settings->verificationPath ?? self::VERIFICATION_URL);
+        $body = $this->send($url, $data, InvalidPaymentException::class);
+        $bodyResponse = $this->resCode($body);
+        $isRepeated = $bodyResponse === (string) self::ALREADY_VERIFIED;
+
+        if ($bodyResponse !== '0' && !$isRepeated) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatus($bodyResponse),
+                $bodyResponse,
+                self::PAYMENT_REFUSALS,
+                self::UNCLEAR_CODES
             );
-
-        $body = json_decode($response->getBody()->getContents());
-
-        $bodyResponse = $body->ResCode;
-        if ($bodyResponse != 0) {
-            throw new InvalidPaymentException($this->translateStatus($bodyResponse), $bodyResponse);
         }
 
         /**
          * شماره سفارش : $orderId = $this->getRequest()->input('OrderId')
-         * شماره پیگیری : $body->SystemTraceNo
-         * شماره مرجع : $body->RetrievalRefNo
+         * شماره پیگیری : $body['SystemTraceNo']
+         * شماره مرجع : $body['RetrivalRefNo']
          */
 
-        $receipt = $this->createReceipt($body->SystemTraceNo);
+        $receipt = $this->createReceipt($body['SystemTraceNo'] ?? '');
         $receipt->detail([
-            'orderId' => $body->OrderId,
-            'traceNo' => $body->SystemTraceNo,
-            'referenceNo' => $body->RetrivalRefNo,
-            'description' => $body->Description,
+            'orderId' => $body['OrderId'] ?? null,
+            'traceNo' => $body['SystemTraceNo'] ?? null,
+            'referenceNo' => $body['RetrivalRefNo'] ?? null,
+            'description' => $body['Description'] ?? null,
         ]);
+        $receipt->withFacts(PaymentFacts::read(
+            amount: $body['Amount'] ?? null,
+            referenceNumber: $body['RetrivalRefNo'] ?? null,
+            cardNumber: $this->getRequest()->input('PrimaryAccNo'),
+            cardHash: $this->getRequest()->input('HashedCardNo'),
+            paidAt: $body['TransactionDate'] ?? null,
+            cardFromCallback: true,
+        ));
+
+        $this->requireInvoiceAmount($receipt);
+
+        if ($isRepeated) {
+            throw new PreviouslyVerifiedException($this->translateStatus($bodyResponse), self::ALREADY_VERIFIED)
+                ->withReceipt($receipt);
+        }
 
         return $receipt;
+    }
+
+    /**
+     * Send the given data to the gateway, and retrieve the fields of its answer.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $url, array $data, string $exception): array
+    {
+        return $this->fields($this->ask('POST', $url, [
+            'json' => $data,
+            'headers' => [
+                'Content-Type' => 'application/json',
+                'User-Agent' => '',
+            ],
+        ], $exception));
+    }
+
+    /**
+     * The code of an answer, or null when it has none.
+     */
+    private function resCode(array $body): string|null
+    {
+        $code = $body['ResCode'] ?? null;
+
+        return is_int($code) || is_string($code) ? (string) $code : null;
     }
 
     /**
@@ -286,6 +344,7 @@ class Sadad extends Driver
             '23' => 'پذيرنده کارت نا معتبر لطفا با بخش امور پذيرندگان، تماس حاصل فرمائید',
             '58' => 'انجام تراکنش مربوطه توسط پايانه ی انجام دهنده مجاز نمی باشد',
             '61' => 'مبلغ تراکنش از حد مجاز بالاتر است',
+            '100' => 'این تراکنش قبلا تایید شده است',
             '101' => 'مهلت ارسال تراکنش به پايان رسیده است',
             '1000' => 'ترتیب پارامترهای ارسالی اشتباه می باشد',
             '1001' => 'پارامترهای پرداخت اشتباه می باشد',
@@ -332,6 +391,6 @@ class Sadad extends Driver
 
         $unknownError = 'خطای ناشناخته رخ داده است. در صورت کسر مبلغ از حساب حداکثر پس از 72 ساعت به حسابتان برمیگردد';
 
-        return array_key_exists($status, $translations) ? $translations[$status] : $unknownError;
+        return $translations[(string) $status] ?? $unknownError;
     }
 }
