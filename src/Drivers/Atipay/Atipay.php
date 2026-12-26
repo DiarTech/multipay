@@ -56,8 +56,6 @@ class Atipay extends Driver
 
     /**
      * Retrieve data from details using its name.
-     *
-     * @return string
      */
     private function extractDetails(string $name) : mixed
     {
@@ -85,7 +83,7 @@ class Atipay extends Driver
             'invoiceNumber'=>$order_id,
             'amount'=>$amount,
             'cellNumber'=>$mobile,
-            'description'=>$this->extractDetails('description') ?? $this->settings->description,
+            'description'=>$this->extractDetails('description') ?? $this->settings->description ?? null,
         ];
 
         $r = fn_atipay_get_token(

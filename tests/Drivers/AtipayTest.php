@@ -7,13 +7,6 @@ use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Invoice;
 use ReflectionProperty;
 
-/**
- * The gateway calls of this driver live in the global functions of
- * `src/Drivers/Atipay/Core/fn.atipay.php`, which talk to the url of the
- * `ATIPAY_URL` constant with cURL. Neither the url nor the transport can be
- * replaced from the outside, so the purchase and the successful verification can
- * not be covered here. What is left of the driver is.
- */
 class AtipayTest extends DriverTestCase
 {
     protected function driverName() : string
@@ -45,6 +38,19 @@ class AtipayTest extends DriverTestCase
         $this->assertSame($this->settings()['normalBaseUrl'].Atipay::PAYMENT_URL, $form->getAction());
         $this->assertSame('POST', $form->getMethod());
         $this->assertSame(['token' => 'token-1'], $form->getInputs());
+    }
+
+    public function testAPurchaseNeedsNoDescription(): void
+    {
+        $settings = $this->settings(['apikey' => 'key']);
+        unset($settings['description']);
+
+        $driver = new Atipay(new Invoice()->amount(1000), $settings);
+        $this->fakeHttp($driver, [$this->jsonResponse(['status' => 1, 'token' => 'token-1'])]);
+
+        $driver->purchase();
+
+        $this->assertNull($this->requestJson()['description']);
     }
 
     public function testVerifyFailsWhenTheGatewayReportsACanceledPayment(): void
