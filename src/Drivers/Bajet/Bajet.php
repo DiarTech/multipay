@@ -16,6 +16,7 @@ use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use UnitEnum;
@@ -31,7 +32,7 @@ class Bajet extends Driver implements Inquirable
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     public function purchase(): string
@@ -97,7 +98,14 @@ class Bajet extends Driver implements Inquirable
                 throw new RuntimeException('Bajet transaction amount does not match the invoice.');
             }
             if (($inquiry['finalStatus'] ?? null) === 'VERIFIED') {
-                throw new PreviouslyVerifiedException('Bajet transaction was already verified.');
+                throw new PreviouslyVerifiedException('Bajet transaction was already verified.')->withReceipt(
+                    new Receipt('bajet', $referenceId)
+                        ->detail([
+                            'orderId' => $inquiry['orderId'] ?? null,
+                            'apiCurrency' => $this->settings->apiCurrency,
+                        ])
+                        ->withFacts($this->facts($amount))
+                );
             }
             if (($inquiry['finalStatus'] ?? null) !== 'SUCCESS') {
                 throw new RuntimeException('Bajet transaction is not ready for verification.');
@@ -119,7 +127,7 @@ class Bajet extends Driver implements Inquirable
                 'creditAmount' => $credit,
                 'cashAmount' => $cash,
                 'apiCurrency' => $this->settings->apiCurrency,
-            ]);
+            ])->withFacts($this->facts($amount));
         } catch (RuntimeException $exception) {
             throw new InvalidPaymentException($exception->getMessage(), $exception->getCode());
         }
@@ -148,6 +156,14 @@ class Bajet extends Driver implements Inquirable
         } catch (RuntimeException $exception) {
             throw new InvalidPaymentException($exception->getMessage(), $exception->getCode());
         }
+    }
+
+    /**
+     * The facts of a payment, whose amount is in the currency of the gateway.
+     */
+    private function facts(int $amount): PaymentFacts
+    {
+        return PaymentFacts::read(amount: $amount * $this->currencyRatio($this->settings->apiCurrency ?? null));
     }
 
     private function checkIdentity(array $result, string $referenceId): void
