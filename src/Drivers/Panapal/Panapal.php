@@ -5,16 +5,42 @@ namespace Shetabit\Multipay\Drivers\Panapal;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * Panapal, with the services of its web service page (no version or date), read on 2026-12-26.
+ *
+ * @see https://www.paanapardakht.com/document
+ */
 class Panapal extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The statuses of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -20, -26];
+
+    /**
+     * The statuses of a payment that is not known, or was not made.
+     */
+    private const array PAYMENT_REFUSALS = [-12, -14, -15];
+
+    /**
+     * The statuses of a paid payment the gateway could not finish, of one it does not know the state of, and of a
+     * gateway without a connection.
+     */
+    private const array UNCLEAR_STATUSES = [-18, -19, 102];
 
     public const string PURCHASE_URL = '/webservice/rest/PaymentRequest';
     public const string PAYMENT_URL = '/startPay/';
@@ -35,7 +61,7 @@ class Panapal extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -43,7 +69,7 @@ class Panapal extends Driver
      *
      * @return string
      *
-     * @throws \GuzzleHttp\Exception\GuzzleException
+     * @throws PurchaseFailedException
      */
     public function purchase(): string|int|null
     {
@@ -77,7 +103,6 @@ class Panapal extends Driver
 
         $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
 
-
         $uuid = str_replace('-', '', $this->invoice->getUuid());
         $hash = unpack('J', hash('sha256', $uuid, true))[1];
         $random = random_int(1000, 9999);
@@ -101,17 +126,22 @@ class Panapal extends Driver
             'CallbackURL'   => $this->settings->callbackUrl,
         ];
 
-        $response = $this->client->request(
+        $body = $this->fields($this->ask(
             'POST',
             $this->buildUrl(self::PURCHASE_URL),
-            ['json' => $data, 'http_errors' => false]
-        );
+            ['json' => $data],
+            PurchaseFailedException::class
+        ));
+        $status = $this->statusOf($body);
 
-        $body = json_decode($response->getBody()->getContents(), true);
-
-        $Status = $body['Status'];
-        if ($Status != 100) {
-            throw new PurchaseFailedException($this->translateStatusCode($Status), $Status);
+        if ($status !== 100 || empty($body['Authority'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $this->translateStatusCode($status),
+                $status,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_STATUSES
+            );
         }
 
         $this->invoice->transactionId($body['Authority']);
@@ -133,9 +163,7 @@ class Panapal extends Driver
     /**
      * Verify payment
      *
-     *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify() : ReceiptInterface
     {
@@ -153,7 +181,6 @@ class Panapal extends Driver
 
         $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
 
-
         //start verfication
         $data = [
             'MerchantID'    => $this->settings->merchantId,
@@ -161,33 +188,80 @@ class Panapal extends Driver
             'Amount'        => $amount,
         ];
 
-        $response = $this->client->request(
+        $body = $this->fields($this->ask(
             'POST',
             $this->buildUrl(self::VERIFICATION_URL),
-            ['json' => $data, 'http_errors' => false]
-        );
+            ['json' => $data],
+            InvalidPaymentException::class
+        ));
+        $status = $this->statusOf($body);
 
-        $body = json_decode($response->getBody()->getContents(), true);
+        if ($status === 101) {
+            $exception = new PreviouslyVerifiedException($this->translateStatusCode($status), 101);
 
-        $Status = $body['Status'];
-        if ($Status != 100) {
-            throw new InvalidPaymentException($this->translateStatusCode($Status), $Status);
+            throw empty($body['RefID']) ? $exception : $exception->withReceipt($this->receiptOf($body, $data, $InvoiceID));
         }
 
-        $receipt = new Receipt('panapal', $body['RefID']);
+        if ($status !== 100) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatusCode($status),
+                $status,
+                self::PAYMENT_REFUSALS,
+                self::UNCLEAR_STATUSES
+            );
+        }
 
-        $receipt->detail([
-            'Authority'     => $data['Authority'],
-            'InvoiceID1'    => $InvoiceID,
-            'InvoiceID2'    => $body['InvoiceID'],
-            'Amount1'       => $data['Amount'],
-            'Amount2'       => $body['Amount'],
-            'CardNumber'    => $body['MaskCardNumber'],
-            'PaymentTime'   => $body['PaymentTime'],
-            'PaymenterIP'   => $body['BuyerIP']
-        ]);
+        if (empty($body['RefID'])) {
+            throw new UnclearPaymentException('پاسخ درگاه شماره پیگیری پرداخت را ندارد');
+        }
+
+        $receipt = $this->receiptOf($body, $data, $InvoiceID);
+
+        $this->requireInvoiceAmount($receipt);
 
         return $receipt;
+    }
+
+    /**
+     * The receipt of a verified payment.
+     *
+     * @param array<array-key, mixed> $body the answer of the gateway
+     * @param array<string, mixed>    $data the fields it was asked with
+     */
+    private function receiptOf(array $body, array $data, mixed $invoiceId): Receipt
+    {
+        $amount = $body['Amount'] ?? null;
+        $time = $body['PaymentTime'] ?? null;
+
+        return (new Receipt('panapal', $body['RefID']))
+            ->detail([
+                'Authority'     => $data['Authority'],
+                'InvoiceID1'    => $invoiceId,
+                'InvoiceID2'    => $body['InvoiceID'] ?? null,
+                'Amount1'       => $data['Amount'],
+                'Amount2'       => $amount,
+                'CardNumber'    => $body['MaskCardNumber'] ?? null,
+                'PaymentTime'   => $time,
+                'PaymenterIP'   => $body['BuyerIP'] ?? null,
+            ])
+            ->withFacts(PaymentFacts::read(
+                // the gateway counts in toman
+                amount: is_numeric($amount) ? $amount * 10 : null,
+                referenceNumber: $body['RefID'],
+                cardNumber: $body['MaskCardNumber'] ?? null,
+                paidAt: is_numeric($time) ? (int) $time : $time,
+            ));
+    }
+
+    /**
+     * The status in an answer, or 0 for an answer without one.
+     *
+     * @param array<array-key, mixed> $body
+     */
+    private function statusOf(array $body): int
+    {
+        return is_numeric($body['Status'] ?? null) ? (int) $body['Status'] : 0;
     }
 
     /**
@@ -197,7 +271,6 @@ class Panapal extends Driver
     {
         return rtrim($this->settings->normalBaseUrl, '/') . $path;
     }
-
 
     /**
      * Convert status to a readable message.
