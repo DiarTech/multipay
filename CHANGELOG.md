@@ -70,7 +70,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 
 ### Fixed
 - The drivers sort the codes of their gateways by the documents, and the exceptions carry the codes.
-- An answer that is missing, empty or no document is no success in any driver, and ends in an exception of the package.
+- An answer that is missing, empty or no document is no success, and ends in an exception of the
+  package. Toman verifies a deal without a body, and Etebarino may answer with a bare word.
 - **Behpardakht:** a payment that is verified but not settled has a state of its own, and a payment that was accepted
   before is never given back.
 - Cryptomus, Parspal, Xendit and Yekpay compare the amount or the currency of a payment, as far as the gateway tells it.

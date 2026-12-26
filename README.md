@@ -625,7 +625,7 @@ details a feature needs on the receipt: store them with the order, and give them
 - **irandargahv2**: the second version of the services of IranDargah, with a token. A refund that the bank leaves open
   throws an `UnclearRefundException`: repeat it with the same `refundKey`, which it needs, within 24 hours. When the
   refund was made but not sent to the bank, `getRefundId()` of the exception tells its id. To send that one again after
-  it failed, give its id as the `refundId` detail with another `refundKey`; without the id, another key makes a second
+  it failed, give its id as the `refundId` detail with another `refundKey`, and call `refund()` without an amount; without the id, another key makes a second
   refund. Every purchase is a new one, unless you give the same `purchaseKey` detail again.
 - **cryptomus**: the gateway answers an order id it knows with its old invoice. The purchase fails when that one is of
   another amount: give another `orderId` detail then.
@@ -635,7 +635,7 @@ details a feature needs on the receipt: store them with the order, and give them
 - **azki**, **bajet**, **daracard**, **digify**, **etebarino**, **minipay**, **omidpay**, **parsian**, **payfa**,
   **refah**, **snapppay**, **torobpay** and **vibe** have no public document, and the one of this version of
   **rayanpay** is gone. Their drivers follow the code of the original, and none of their codes counts as a refusal. Try
-  them with a payment of your own first.
+  them with a payment of your own first: etebarino may still take an error it words in an unknown way for a success.
 - **payfa** and **minipay**: give `verify()` the transaction id of the purchase. Without it, a payer can come back with
   the payment of another order, and the gateways tell no amount that could be compared.
 - **parspal** and **digify**: the gateway verifies what the browser of the payer brings. Refuse a reference id that
