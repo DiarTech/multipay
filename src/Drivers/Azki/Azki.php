@@ -17,6 +17,11 @@ class Azki extends Driver
     use HasIranCurrency;
     const STATUS_DONE = 8;
 
+    /**
+     * The statuses of a ticket that was verified before: verified, settled, and waiting for its settlement.
+     */
+    private const array VERIFIED_STATUSES = [2, 6, 9];
+
     const SUCCESSFUL = 0;
 
     const subUrls = [
@@ -47,7 +52,6 @@ class Azki extends Driver
         $this->invoice($invoice);
         $this->settings = (object)$settings;
         $this->client   = $this->newHttpClient();
-        $this->convertAmountItems();
     }
 
     public function purchase(): string|int|null
@@ -84,10 +88,14 @@ class Azki extends Driver
             'mobile_number' => $details['mobile'] ?? $details['phone'] ?? null,
             'merchant_id'   => $merchant_id,
             'description'   => $details['description'] ?? $this->settings->description,
-            'items'         => $details['items'],
+            'items'         => $this->convertAmountItems($details['items']),
         ];
 
         $response = $this->apiCall($data, $signature, $url, PurchaseFailedException::class);
+
+        if (!is_scalar($response['ticket_id'] ?? null) || !is_string($response['payment_uri'] ?? null)) {
+            throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
+        }
 
         // set transaction's id
         $this->invoice->transactionId($response['ticket_id']);
@@ -111,15 +119,24 @@ class Azki extends Driver
 
     public function verify(): ReceiptInterface
     {
+        $transactionId = $this->requireTransactionId();
         $paymentStatus = $this->getPaymentStatus();
 
-        if ($paymentStatus != self::STATUS_DONE) {
+        if (in_array($paymentStatus, self::VERIFIED_STATUSES, true)) {
+            throw $this->verifiedBefore(
+                'تراکنش قبلا تایید شده است.',
+                $paymentStatus,
+                $this->createReceipt($transactionId)
+            );
+        }
+
+        if ($paymentStatus !== self::STATUS_DONE) {
             $this->verifyFailed($paymentStatus);
         }
 
         $this->verifyTransaction();
 
-        return $this->createReceipt($this->invoice->getTransactionId());
+        return $this->createReceipt($transactionId);
     }
 
 
@@ -138,9 +155,13 @@ class Azki extends Driver
     }
 
     /**
+     * The items of the invoice with their amounts in rials.
+     *
+     * @param mixed[] $items
+     *
      * @return mixed[]
      */
-    private function convertAmountItems(): array
+    private function convertAmountItems(array $items): array
     {
         /**
          * example data
@@ -162,21 +183,22 @@ class Azki extends Driver
          *
          */
 
-        $new_items = array_map(
+        return array_map(
             function (array $item): array {
-                $item['amount'] = $this->convertAmountToRial($item['amount']) ;
+                if (isset($item['amount'])) {
+                    $item['amount'] = $this->convertAmountToRial($item['amount']);
+                }
 
                 return $item;
             },
-            $this->invoice->getDetails()['items'] ?? []
+            $items
         );
-
-        $this->invoice->detail('items', $new_items);
-        return $new_items;
     }
 
     /**
      * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown when the gateway refuses
+     *
+     * @return array<array-key, mixed> the result of the answer
      *
      * @throws PurchaseFailedException|InvalidPaymentException
      */
@@ -186,7 +208,7 @@ class Azki extends Driver
         string $url,
         string $exception,
         string $request_method = 'POST'
-    ) : mixed {
+    ) : array {
         $response = $this
             ->client
             ->request(
@@ -205,12 +227,14 @@ class Azki extends Driver
 
         $response_array = json_decode($response->getBody()->getContents(), true);
         $status = $response_array['rsCode'] ?? null;
+        $status = is_numeric($status) ? (int) $status : null;
 
-        if ($response->getStatusCode() !== 200 || $status != self::SUCCESSFUL) {
+        // an answer without a code tells nothing, and is no success
+        if ($response->getStatusCode() !== 200 || $status !== self::SUCCESSFUL) {
             throw new $exception($this->translateStatus($status), (int) $status);
         }
 
-        return $response_array['result'];
+        return is_array($response_array['result'] ?? null) ? $response_array['result'] : [];
     }
 
     /**
@@ -243,7 +267,7 @@ class Azki extends Driver
         return $translations[(int) $status] ?? 'خطای ناشناخته ای رخ داده است.';
     }
 
-    private function getPaymentStatus() : mixed
+    private function getPaymentStatus() : int|null
     {
         $sub_url = self::subUrls['paymentStatus'];
         $url     = $this->settings->apiPaymentUrl . $sub_url;
@@ -257,7 +281,9 @@ class Azki extends Driver
             'ticket_id' => $this->invoice->getTransactionId(),
         ];
 
-        return $this->apiCall($data, $signature, $url, InvalidPaymentException::class)['status'];
+        $status = $this->apiCall($data, $signature, $url, InvalidPaymentException::class)['status'] ?? null;
+
+        return is_numeric($status) ? (int) $status : null;
     }
 
 
@@ -282,7 +308,7 @@ class Azki extends Driver
             '9' => 'Settle Queue',
         ];
 
-        if (array_key_exists($status, $translations)) {
+        if (array_key_exists((string) $status, $translations)) {
             throw new InvalidPaymentException('تراکنش در وضعیت ' . $translations[$status] . ' است.', (int) $status);
         }
         throw new InvalidPaymentException('خطای ناشناخته ای رخ داده است.', (int) $status);
@@ -298,7 +324,7 @@ class Azki extends Driver
         return new Receipt('azki', $referenceId);
     }
 
-    private function verifyTransaction() : mixed
+    private function verifyTransaction() : void
     {
         $sub_url = self::subUrls['verify'];
         $url     = $this->settings->apiPaymentUrl . $sub_url;
@@ -312,6 +338,6 @@ class Azki extends Driver
             'ticket_id' => $this->invoice->getTransactionId(),
         ];
 
-        return $this->apiCall($data, $signature, $url, InvalidPaymentException::class);
+        $this->apiCall($data, $signature, $url, InvalidPaymentException::class);
     }
 }

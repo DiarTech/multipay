@@ -66,7 +66,7 @@ class Local extends Driver
             'cancel' => $this->getRequest()->input('cancel')
         ];
 
-        $success = $data['transactionId'] && !$data['cancel'];
+        $success = is_scalar($data['transactionId']) && $data['transactionId'] && !$data['cancel'];
 
         if (!$success) {
             $this->notVerified(0);

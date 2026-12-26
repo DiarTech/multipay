@@ -162,6 +162,6 @@ class EtebarinoTest extends DriverTestCase
         $this->expectException(InvalidPaymentException::class);
         $this->expectExceptionMessage('the reference code is not valid');
 
-        $driver->verify();
+        $driver->detail('referenceCode', 'reference-1')->verify();
     }
 }

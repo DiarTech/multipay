@@ -104,7 +104,7 @@ class Nano extends Driver
         }
 
         $hash = $this->getRequest()->input('hash') ?? $this->invoice->getDetail('nanoBlockHash');
-        $hash = strtoupper(trim((string) $hash));
+        $hash = is_scalar($hash) ? strtoupper(trim((string) $hash)) : '';
 
         if (preg_match('/^[0-9A-F]{64}$/', $hash) !== 1) {
             throw new InvalidPaymentException('The payment has no valid Nano block hash.');

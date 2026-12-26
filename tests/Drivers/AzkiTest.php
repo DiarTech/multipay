@@ -83,7 +83,9 @@ class AzkiTest extends DriverTestCase
 
         $driver->detail(['mobile' => '09120000000', 'items' => $items])->amount(1000)->purchase();
 
-        $this->assertSame($items, $this->requestJson()['items']);
+        $items[0]['amount'] = 10000;
+        $this->assertSame($items, $this->requestJson()['items'], 'the amounts are sent in rials');
+        $this->assertSame(1000, $driver->getInvoice()->getDetail('items')[0]['amount'], 'and stay as they are');
     }
 
     public function testPurchaseNeedsAPhoneNumber(): void

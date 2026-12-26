@@ -87,6 +87,7 @@ final class UnclearAnswerTest extends TestCase
         'description' => 'An order',
         'name' => 'Payer',
         'order_id' => '5',
+        'referenceCode' => '100',
         'items' => [['name' => 'A product', 'count' => 1, 'amount' => 2000, 'url' => 'https://shop.test']],
         'cartList' => [['shippingAmount' => 0, 'totalAmount' => 2000, 'cartItems' => []]],
         'data' => [

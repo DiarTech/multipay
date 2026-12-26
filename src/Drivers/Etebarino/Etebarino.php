@@ -41,7 +41,7 @@ class Etebarino extends Driver
             $this->purchaseFailed($result['content']);
         }
 
-        if (!Answer::isToken($result['content']) && !Answer::hasMeaning($result['content'])) {
+        if (!$this->isAccepted($result['content'])) {
             throw new PurchaseFailedException('The gateway gave no token for the payment.');
         }
 
@@ -69,18 +69,48 @@ class Etebarino extends Driver
      */
     public function verify(): ReceiptInterface
     {
+        $referenceCode = $this->invoice->getDetail('referenceCode');
+
+        if (!is_scalar($referenceCode) || (string) $referenceCode === '') {
+            throw new InvalidPaymentException('The "referenceCode" detail of the payment is missing.');
+        }
+
         $result = $this->verifyTransaction();
 
         if (!isset($result['status_code']) || $result['status_code'] != 200) {
             throw new InvalidPaymentException($result['content']);
         }
 
-        $receipt = $this->createReceipt($this->invoice->getDetail('referenceCode'));
+        // the http status alone is no confirmation: a page of the server has the same one
+        if (!$this->isAccepted($result['content'])) {
+            throw new InvalidPaymentException('The gateway did not confirm the payment.');
+        }
+
+        $receipt = $this->createReceipt((string) $referenceCode);
         $receipt->detail([
-            'referenceNo' => $this->invoice->getDetail('referenceCode'),
+            'referenceNo' => $referenceCode,
         ]);
 
         return $receipt;
+    }
+
+    /**
+     * Whether the body of a successful http status may be a success.
+     *
+     * The gateway has no public document, so this only sorts out what can not be one: an empty body, a page, and an answer
+     * that tells of an error.
+     */
+    private function isAccepted(string $content): bool
+    {
+        if (!Answer::isToken($content) && !Answer::hasMeaning($content)) {
+            return false;
+        }
+
+        $answer = json_decode($content, true);
+
+        return $answer !== false && (!is_array($answer) || (
+            empty($answer['error']) && empty($answer['errors']) && ($answer['success'] ?? null) !== false
+        ));
     }
 
     /**

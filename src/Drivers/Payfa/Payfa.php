@@ -106,12 +106,11 @@ class Payfa extends Driver
      */
     public function verify(): ReceiptInterface
     {
-        $paymentId = $this->invoice->getTransactionId() ?? $this->getRequest()->input('paymentId');
-
+        $paymentId = (string) ($this->invoice->getTransactionId() ?? $this->requireCallbackField('paymentId'));
 
         $response = $this->client->request(
             'POST',
-            $this->settings->apiVerificationUrl . $paymentId,
+            $this->settings->apiVerificationUrl . rawurlencode($paymentId),
             [
                 'http_errors' => false,
                 'headers' => [
@@ -124,6 +123,10 @@ class Payfa extends Driver
 
         if ($response->getStatusCode() !== 200) {
             $this->notVerified($body['message'] ?? 'تراکنش تایید نشد.', $response->getStatusCode());
+        }
+
+        if (!is_scalar($body['transactionId'] ?? null)) {
+            throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
         }
 
         return $this->createReceipt($body['transactionId']);

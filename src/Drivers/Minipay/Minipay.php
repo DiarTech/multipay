@@ -109,7 +109,7 @@ class Minipay extends Driver
      */
     public function verify(): ReceiptInterface
     {
-        $authority = $this->invoice->getTransactionId() ?? $this->getRequest()->input('Authority');
+        $authority = $this->invoice->getTransactionId() ?? $this->requireCallbackField('Authority');
         $data = [
             'merchant_id' => $this->settings->merchantId,
             'authority' => $authority,
@@ -135,7 +135,11 @@ class Minipay extends Driver
             throw new InvalidPaymentException($message, $response->getStatusCode());
         }
 
-        $refId = $result['data']['id'];
+        $refId = $result['data']['id'] ?? null;
+
+        if (!is_scalar($refId)) {
+            throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
+        }
 
         $receipt = $this->createReceipt($refId);
         $receipt->detail([

@@ -86,7 +86,7 @@ class SnappPay extends Driver implements
             ?? $this->invoice->getDetail('mobile');
 
         // convert to format +98 901 XXX XXXX
-        $phone = preg_replace('/^0/', '+98', $phone);
+        $phone = preg_replace('/^0/', '+98', (string) $phone);
 
         $orderId = $this->invoice->getDetail('order_id') ?? (string) $this->numericUuid();
 
@@ -130,10 +130,16 @@ class SnappPay extends Driver implements
 
         $body = json_decode($response->getBody()->getContents(), true);
 
-        if ($response->getStatusCode() !== 200 || $body['successful'] === false) {
+        if ($response->getStatusCode() !== 200 || ($body['successful'] ?? false) !== true) {
             // error has happened
             $message = $body['errorData']['message'] ?? 'خطا در هنگام درخواست برای پرداخت رخ داده است.';
             throw new PurchaseFailedException($message);
+        }
+
+        if (!is_scalar($body['response']['paymentToken'] ?? null)
+            || !is_string($body['response']['paymentPageUrl'] ?? null)
+        ) {
+            throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
         }
 
         $this->invoice->transactionId($body['response']['paymentToken']);
@@ -181,13 +187,16 @@ class SnappPay extends Driver implements
 
             $body = json_decode($response->getBody()->getContents(), true);
 
-            if ($response->getStatusCode() !== 200 || $body['successful'] === false) {
+            if ($response->getStatusCode() !== 200 || ($body['successful'] ?? false) !== true) {
                 // error has happened
                 $message = $body['errorData']['message'] ?? 'خطا در هنگام تایید تراکنش';
                 throw new InvalidPaymentException($message);
             }
 
-            return new Receipt('snapppay', $body['response']['transactionId'])->detail($body['response']);
+            return $this->receipt(
+                (string) $this->invoice->getTransactionId(),
+                is_array($body['response'] ?? null) ? $body['response'] : []
+            );
         } catch (ConnectException $exception) {
             // only an inquiry tells whether the gateway verified the payment
             try {

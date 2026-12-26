@@ -119,7 +119,7 @@ class Digify extends Driver
             throw new InvalidPaymentException($this->extractErrorMessage($body), $status);
         }
 
-        if (empty($body['is_paid']) || $body['status'] !== 9) {
+        if (empty($body['is_paid']) || ($body['status'] ?? null) !== 9) {
             throw new InvalidPaymentException($body['status_display'] ?? 'پرداخت تایید نشد');
         }
 

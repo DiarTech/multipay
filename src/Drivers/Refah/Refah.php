@@ -85,11 +85,13 @@ class Refah extends Driver
 
         $body = json_decode($response->getBody()->getContents());
 
-        if (! ($response->getStatusCode() === 200 && $body->success && $body->data->token > 0)) {
+        $token = $body->data->token ?? null;
+
+        if ($response->getStatusCode() !== 200 || empty($body->success) || !is_numeric($token) || $token <= 0) {
             throw new PurchaseFailedException($body->errors[0]->message ?? 'Error', $response->getStatusCode());
         }
 
-        $this->token = $body->data->token;
+        $this->token = $token;
         $this->invoice->transactionId($this->token);
 
         // return the transaction's id
@@ -115,17 +117,29 @@ class Refah extends Driver
     {
         $amount = $this->convertAmountToRial($this->invoice->getAmount());
         $refNum = $this->getRequest()->input('RRN');
-        $status = $this->getRequest()->input('status');
+        $status = $this->getRequest()->input('status') ?? 0;
+        $code = is_numeric($status) ? (int) $status : -1;
 
-        if ($refNum <= 0 || $status != 0) {
-            throw new InvalidPaymentException('Verify failed with status code : '.$status, $status);
+        if (!is_numeric($refNum) || $refNum <= 0 || $code !== 0) {
+            throw new InvalidPaymentException(
+                'Verify failed with status code : '.(is_scalar($status) ? $status : 'unknown'),
+                $code
+            );
+        }
+
+        $token = $this->requireCallbackField('Token');
+        $transactionId = (string) $this->invoice->getTransactionId();
+
+        // it comes with the browser of the payer, and has to be about the payment of the invoice
+        if ($transactionId !== '' && $token !== $transactionId) {
+            throw new InvalidPaymentException('The token of the callback is not the one of the payment.');
         }
 
         $data = [
             'userName' => $this->settings->username,
             'password' => $this->settings->password,
             'amount' => $amount,
-            'token' => $this->getRequest()->input('Token'),
+            'token' => $token,
         ];
 
         $response = $this->client->request(
@@ -143,11 +157,11 @@ class Refah extends Driver
 
         $body = json_decode($response->getBody()->getContents());
 
-        if ($response->getStatusCode() !== 200 || !$body->success) {
+        if ($response->getStatusCode() !== 200 || empty($body->success)) {
             throw new InvalidPaymentException($body->errors[0]->message ?? 'Error', $response->getStatusCode());
         }
 
-        return $this->createReceipt($body->data->rrn);
+        return $this->createReceipt(is_scalar($body->data->rrn ?? null) ? $body->data->rrn : $refNum);
     }
 
     /**

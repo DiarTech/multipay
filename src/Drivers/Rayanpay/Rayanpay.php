@@ -16,21 +16,10 @@ use DOMXPath;
 use DOMNodeList;
 use DOMElement;
 use Shetabit\Multipay\Traits\HasIranCurrency;
-use Shetabit\Multipay\Traits\SortsAnswers;
 
 class Rayanpay extends Driver
 {
     use HasIranCurrency;
-    use SortsAnswers;
-
-    /**
-     * The statuses that tell that the purchase or the payment failed, or is not there. The document of this version of
-     * the api is not public any more: they are read from the messages of the driver.
-     */
-    private const array REFUSALS = [
-        'payment_start' => [601],
-        'payment_parse' => [601, 602],
-    ];
 
     /**
      * Rayanpay Client.
@@ -135,8 +124,17 @@ class Rayanpay extends Driver
         $this->invoice->transactionId($referenceId);
 
         // Get RefIf From Html Form Becuese GetWay Not Provide In Api
+        $html = $body['bankRedirectHtml'] ?? null;
+
+        if (!is_string($html) || trim($html) === '') {
+            throw new PurchaseFailedException('پاسخ درگاه فاقد شناسه پرداخت (RefId) است.');
+        }
+
         $dom = new DOMDocument();
-        $dom->loadHTML($body['bankRedirectHtml']);
+        $before = libxml_use_internal_errors(true);
+        $dom->loadHTML($html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($before);
         $xp = new DOMXPath($dom);
         $nodes = $xp->query('//input[@name="RefId"]');
         $node = $nodes instanceof DOMNodeList ? $nodes->item(0) : null;
@@ -186,12 +184,16 @@ class Rayanpay extends Driver
 
         $body = json_decode($response, true);
 
+        if (!is_scalar($body['paymentId'] ?? null)) {
+            throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
+        }
+
         $receipt = $this->createReceipt($body['paymentId']);
 
         $receipt->detail([
             'paymentId' => $body['paymentId'],
-            'hashedBankCardNumber' => $body['hashedBankCardNumber'],
-            'endDate' => $body['endDate'],
+            'hashedBankCardNumber' => $body['hashedBankCardNumber'] ?? null,
+            'endDate' => $body['endDate'] ?? null,
         ]);
 
         return $receipt;
@@ -331,12 +333,8 @@ class Rayanpay extends Driver
         }
 
         if ($http_code != 200) {
-            throw $this->failure(
-                $exception,
-                $this->translateStatus($http_code, $method),
-                $http_code,
-                self::REFUSALS[$method] ?? []
-            );
+            // the document of this version of the api is not public any more, so none of them counts as a refusal
+            throw new $exception($this->translateStatus($http_code, $method), $http_code);
         }
         return (string) $response->getBody();
     }
