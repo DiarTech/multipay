@@ -61,7 +61,7 @@ class Fanavacard extends Driver implements Reversible
     ];
 
     /**
-     * The results of a payment that was not made, that is not known, or that was given back.
+     * The results of a payment that was not made, or that was given back.
      */
     private const array PAYMENT_REFUSALS = [
         'erScm_OrgTransNotApproved', self::REVERSED_BEFORE,

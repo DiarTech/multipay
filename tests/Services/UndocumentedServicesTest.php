@@ -2,6 +2,8 @@
 
 namespace Shetabit\Multipay\Tests\Services;
 
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request as HttpRequest;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
@@ -165,6 +167,15 @@ class UndocumentedServicesTest extends ServiceTestCase
         $this->assertSame('token-1', $this->sentJson()['token']);
     }
 
+    public function testRefahDoesNotTakeTheReferenceNumberOfTheCallback(): void
+    {
+        $receipt = $this->paymentWith('refah', [
+            $this->answer(['success' => true]),
+        ], [], self::REFAH_CALLBACK)->amount(1000)->transactionId('token-1')->verify();
+
+        $this->assertSame('token-1', $receipt->getReferenceId());
+    }
+
     public function testThePaymentIdOfPayfaStaysOnePartOfTheUrl(): void
     {
         $this->paymentWith('payfa', [$this->answer(['transactionId' => '333'])], [], ['paymentId' => '../x?y'])
@@ -207,6 +218,9 @@ class UndocumentedServicesTest extends ServiceTestCase
 
         return [
             'payfa' => ['payfa', 'verify', [['message' => 'no']]],
+            'payfa with an empty number' => ['payfa', 'verify', [['transactionId' => '']]],
+            'minipay with no as the number' => ['minipay', 'verify', [['data' => ['id' => false]]]],
+            'rayanpay with zero as the number' => ['rayanpay', 'verify', [['token' => '1'], ['paymentId' => 0]]],
             'minipay' => ['minipay', 'verify', [['message' => 'no']]],
             'rayanpay' => ['rayanpay', 'verify', [['token' => '1'], ['message' => 'no']]],
             'rayanpay without a form' => ['rayanpay', 'purchase', [['token' => '1'], ['token' => '1'], ['a' => 'no']]],
@@ -221,6 +235,17 @@ class UndocumentedServicesTest extends ServiceTestCase
                 'snapppay', 'purchase', [$login, ['successful' => true, 'response' => []]],
             ],
         ];
+    }
+
+    public function testAPaymentOfSnappPayThatAnInquiryFoundKeepsItsToken(): void
+    {
+        $receipt = $this->paymentWith('snapppay', [
+            $this->answer(['access_token' => 'token']),
+            new ConnectException('Timed out', new HttpRequest('POST', '/')),
+            $this->answer(['successful' => true, 'response' => ['status' => 'VERIFY']]),
+        ])->amount(1000)->transactionId('payment-1')->verify();
+
+        $this->assertSame('payment-1', $receipt->getReferenceId());
     }
 
     public function testAVerifiedPaymentOfSnappPayKeepsItsTokenWithoutATransactionId(): void

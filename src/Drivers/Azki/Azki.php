@@ -93,7 +93,7 @@ class Azki extends Driver
 
         $response = $this->apiCall($data, $signature, $url, PurchaseFailedException::class);
 
-        if (!is_scalar($response['ticket_id'] ?? null) || !is_string($response['payment_uri'] ?? null)) {
+        if (!$this->isId($response['ticket_id'] ?? null) || !is_string($response['payment_uri'] ?? null)) {
             throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
         }
 

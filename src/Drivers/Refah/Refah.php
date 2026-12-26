@@ -161,7 +161,8 @@ class Refah extends Driver
             throw new InvalidPaymentException($body->errors[0]->message ?? 'Error', $response->getStatusCode());
         }
 
-        return $this->createReceipt(is_scalar($body->data->rrn ?? null) ? $body->data->rrn : $refNum);
+        // the reference number of the callback comes with the browser of the payer, so it is no substitute
+        return $this->createReceipt($this->isId($body->data->rrn ?? null) ? $body->data->rrn : $token);
     }
 
     /**

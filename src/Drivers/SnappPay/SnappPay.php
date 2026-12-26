@@ -136,7 +136,7 @@ class SnappPay extends Driver implements
             throw new PurchaseFailedException($message);
         }
 
-        if (!is_scalar($body['response']['paymentToken'] ?? null)
+        if (!$this->isId($body['response']['paymentToken'] ?? null)
             || !is_string($body['response']['paymentPageUrl'] ?? null)
         ) {
             throw new PurchaseFailedException('درگاه شناسه‌ای برای پرداخت برنگرداند.');
@@ -209,7 +209,7 @@ class SnappPay extends Driver implements
                 throw new TimeoutException('پاسخی از درگاه دریافت نشد.', 0, $exception);
             }
 
-            return new Receipt('snapppay', $inquiry->getDetail('transactionId'))->detail($inquiry->getDetails());
+            return $this->receipt((string) $this->invoice->getTransactionId(), $inquiry->getDetails());
         }
     }
 

@@ -137,7 +137,7 @@ class Minipay extends Driver
 
         $refId = $result['data']['id'] ?? null;
 
-        if (!is_scalar($refId)) {
+        if (!$this->isId($refId)) {
             throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
         }
 

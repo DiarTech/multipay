@@ -125,7 +125,7 @@ class Payfa extends Driver
             $this->notVerified($body['message'] ?? 'تراکنش تایید نشد.', $response->getStatusCode());
         }
 
-        if (!is_scalar($body['transactionId'] ?? null)) {
+        if (!$this->isId($body['transactionId'] ?? null)) {
             throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
         }
 

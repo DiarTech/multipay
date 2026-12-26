@@ -229,8 +229,8 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
      * the gateway takes only once within 24 hours. The `refundDescription` detail is the reason it asks for.
      *
      * The gateway makes the refund first, and sends it to the bank with a second request. When only that one fails, the
-     * exception has the id of the refund: give it as the `refundId` detail, with another `refundKey`, to send the same
-     * refund again instead of making a second one.
+     * exception has the id of the refund: give it as the `refundId` detail, with another `refundKey` and without an amount,
+     * to send the same refund again instead of making a second one.
      *
      * The bank can leave the refund open: that is no clear answer, so it fails with an UnclearRefundException.
      *
@@ -248,12 +248,18 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
         // the same key for the refunds of two payments has to stay two refunds
         $key = $authority.'|'.$key;
         $refundId = $this->invoice->getDetail('refundId');
-        $refund = $refundId === null ? $this->makeRefund($authority, $key, $amount) : ['refund_id' => $refundId];
-        $refundId = $refund['refund_id'];
 
-        if (!is_numeric($refundId)) {
+        // the refund that was made has its amount already
+        if ($refundId !== null && $amount !== null) {
+            throw new InvalidRefundException('A refund with a "refundId" detail is sent again as it is, without an amount.');
+        }
+
+        if ($refundId !== null && (!is_scalar($refundId) || preg_match('/^[1-9]\d*$/D', (string) $refundId) !== 1)) {
             throw new InvalidRefundException('The "refundId" of the refund is no number.');
         }
+
+        $refund = $refundId === null ? $this->makeRefund($authority, $key, $amount) : ['refund_id' => $refundId];
+        $refundId = $refund['refund_id'];
 
         // the first request only makes the refund, and this one sends it to the bank
         try {

@@ -184,7 +184,7 @@ class Rayanpay extends Driver
 
         $body = json_decode($response, true);
 
-        if (!is_scalar($body['paymentId'] ?? null)) {
+        if (!$this->isId($body['paymentId'] ?? null)) {
             throw new InvalidPaymentException('درگاه شماره‌ی تراکنش را برنگرداند.');
         }
 

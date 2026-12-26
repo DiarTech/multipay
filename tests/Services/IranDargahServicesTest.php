@@ -283,7 +283,10 @@ class IranDargahServicesTest extends ServiceTestCase
         $payment = $this->paymentWith('irandargahv2', [
             $this->answer(['success' => true, 'data' => ['reference' => 'bank-1']]),
         ])->amount(100000)->transactionId('authority-1')->detail(['refundKey' => 'refund-2', 'refundId' => 7]);
-        $receipt = $payment->refund(40000);
+        $this->assertFails(self::PLAIN, static fn () => $payment->refund(10000));
+        $this->assertSame([], $this->sent, 'the amount of a refund that was made does not change');
+
+        $receipt = $payment->refund();
 
         $this->assertCount(1, $this->sent, 'no second refund is made');
         $this->assertStringEndsWith('/v2/refunds/7/process', $this->sentUrl());
@@ -306,6 +309,9 @@ class IranDargahServicesTest extends ServiceTestCase
             'no key' => [[]],
             'a list as the key' => [['refundKey' => ['refund-1']]],
             'no number as the id' => [['refundKey' => 'refund-1', 'refundId' => '7/../8']],
+            'a number below one as the id' => [['refundKey' => 'refund-1', 'refundId' => 0]],
+            'another number as the id' => [['refundKey' => 'refund-1', 'refundId' => '1e3']],
+            'a list as the id' => [['refundKey' => 'refund-1', 'refundId' => [7]]],
         ];
     }
 

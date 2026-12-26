@@ -201,6 +201,14 @@ abstract class Driver implements DriverInterface
     }
 
     /**
+     * Whether a field of an answer can be the id of something at the gateway.
+     */
+    protected function isId(mixed $value) : bool
+    {
+        return is_int($value) ? $value !== 0 : is_string($value) && trim($value) !== '';
+    }
+
+    /**
      * The exception for a payment the gateway verified before.
      *
      * It has the receipt only when the invoice has the transaction id of the purchase. Without that, the gateway was asked
