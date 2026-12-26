@@ -9,17 +9,40 @@ use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearPaymentException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
+/**
+ * Novinopay, with the services of its page (no version or date), read on 2026-12-26.
+ *
+ * @see https://novinopay.com/docs
+ */
 class Novinopay extends Driver
 {
+    use AsksGateway;
     use HasIranCurrency;
-
     public const string PURCHASE_URL = '/payment/ipg/v2/request';
     public const string VERIFICATION_URL = '/payment/ipg/v2/verification';
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [-1, -101, -102, -103, -104, -105, -106, -107, -117];
+
+    /**
+     * The codes of a payment that failed, that was given back, or that is given back since it is too late to verify it.
+     */
+    private const array PAYMENT_REFUSALS = [-112, -113, -114, -115, -116];
+
+    /**
+     * The code of an error of the gateway itself.
+     */
+    private const array UNCLEAR_CODES = [-108];
 
     protected Client $client;
 
@@ -36,7 +59,7 @@ class Novinopay extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -67,10 +90,16 @@ class Novinopay extends Driver
 
         $data += array_filter($optional, fn ($value): bool => $value !== null);
 
-        $body = $this->send($this->buildUrl(self::PURCHASE_URL), $data);
+        $body = $this->send($this->buildUrl(self::PURCHASE_URL), $data, PurchaseFailedException::class);
 
         if ($this->status($body) !== '100') {
-            throw new PurchaseFailedException($this->errorMessage($body), (int) $this->status($body));
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $this->errorMessage($body),
+                $this->status($body),
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
         if (!isset($body['data']['authority'], $body['data']['payment_url'])) {
@@ -99,7 +128,7 @@ class Novinopay extends Driver
     }
 
     /**
-     * Verify payment
+     * Verify payment, which the gateway accepts within 10 minutes of the return of the payer.
      *
      * @see https://novinopay.com/docs
      *
@@ -118,23 +147,47 @@ class Novinopay extends Driver
             'merchant_id' => $this->settings->merchantId,
             'amount' => (int) $this->convertAmountToRial($this->invoice->getAmount()),
             'authority' => (string) ($this->invoice->getTransactionId() ?? $this->getRequest()->input('Authority')),
-        ]);
+        ], InvalidPaymentException::class);
 
         $status = $this->status($body);
 
         if ($status === '101') {
-            throw new PreviouslyVerifiedException($this->errorMessage($body), 101);
+            $exception = new PreviouslyVerifiedException($this->errorMessage($body), 101);
+
+            throw isset($body['data']['ref_id']) ? $exception->withReceipt($this->receiptOf($body['data'])) : $exception;
         }
 
         if ($status !== '100') {
-            throw new InvalidPaymentException($this->errorMessage($body), (int) $status);
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->errorMessage($body),
+                $status,
+                self::PAYMENT_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
         if (!isset($body['data']['ref_id'])) {
-            throw new InvalidPaymentException('درگاه بدون شماره پیگیری تراکنش پاسخ داد.');
+            throw new UnclearPaymentException('درگاه بدون شماره پیگیری تراکنش پاسخ داد.');
         }
 
-        return new Receipt('novinopay', $body['data']['ref_id'])->detail($body['data']);
+        $receipt = $this->receiptOf($body['data']);
+        $this->requireInvoiceAmount($receipt);
+
+        return $receipt;
+    }
+
+    /**
+     * The receipt of a verified payment.
+     */
+    private function receiptOf(array $payment): Receipt
+    {
+        return new Receipt('novinopay', $payment['ref_id'])->detail($payment)->withFacts(PaymentFacts::read(
+            amount: $payment['amount'] ?? null,
+            referenceNumber: $payment['ref_id'],
+            cardNumber: $payment['card_pan'] ?? null,
+            paidAt: $payment['payment_time'] ?? null,
+        ));
     }
 
     /**
@@ -147,20 +200,17 @@ class Novinopay extends Driver
 
     /**
      * Send a request to the gateway and hand back its decoded answer.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
      */
-    protected function send(string $url, array $data): array
+    protected function send(string $url, array $data, string $exception): array
     {
-        $response = $this->client->request('POST', $url, [
+        return $this->fields($this->ask('POST', $url, [
             RequestOptions::JSON => $data,
             RequestOptions::HEADERS => [
                 'Accept' => 'application/json',
             ],
-            RequestOptions::HTTP_ERRORS => false,
-        ]);
-
-        $body = json_decode((string) $response->getBody(), true);
-
-        return is_array($body) ? $body : [];
+        ], $exception));
     }
 
     /**
@@ -184,7 +234,7 @@ class Novinopay extends Driver
             -102 => 'آی‌پی سرور درخواست دهنده معتبر نمی‌باشد.',
             -103 => 'آدرس بازگشتی با آدرس درگاه پرداخت ثبت شده همخوانی ندارد.',
             -104 => 'مبلغ ارسال شده صحیح نمی‌باشد.',
-            -105 => 'مجموع مبلغ تراکنش و کارمزد نباید بیش از 1,000,000,000 ریال باشد.',
+            -105 => 'مجموع مبلغ تراکنش و کارمزد نباید بیش از 4,000,000,000 ریال باشد.',
             -106 => 'شماره کارت ارسالی معتبر نمی‌باشد.',
             -107 => 'وب‌سرویس مقصد جهت اتصال معتبر نمی‌باشد.',
             -108 => 'ایجاد تراکنش با خطای سیستمی مواجه شد.',
