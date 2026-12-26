@@ -3,17 +3,32 @@
 namespace Shetabit\Multipay\Drivers\Vandar;
 
 use GuzzleHttp\Client;
+use Psr\Http\Message\ResponseInterface;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Exceptions\UnclearRefundException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Vandar extends Driver
+/**
+ * Vandar, with the services of its document (Postman collection of 2026-12-01), read on 2026-12-26.
+ *
+ * @see https://docs.vandar.io/
+ */
+class Vandar extends Driver implements Inquirable, Refundable
 {
+    use AsksGateway;
     use HasIranCurrency;
     /**
      * Vandar Client.
@@ -23,6 +38,40 @@ class Vandar extends Driver
     public const string PURCHASE_URL = '/api/v3/send';
     public const string PAYMENT_URL = '/v3/';
     public const string VERIFICATION_URL = '/api/v3/verify';
+    public const string INQUIRY_URL = '/api/v3/transaction';
+    public const string REFUND_URL = '/v3/business/%s/transaction/%s/refund';
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [
+        'IPG_TRANSACTION_AMOUNT_LIMIT_EXCEEDED',
+        'IPG_DAILY_TRANSACTION_COUNT_LIMIT_EXCEEDED',
+        'IPG_DAILY_TRANSACTION_AMOUNT_LIMIT_EXCEEDED',
+    ];
+
+    /**
+     * The codes of a refund that was not accepted, and the http statuses of a request that was not let in.
+     */
+    private const array REFUND_REFUSALS = [
+        'refund_amount_below_minimum',
+        'refund_amount_exceeds_transaction',
+        'refund_amount_exceeds_remaining',
+        'refund_invalid_transaction_status',
+        'refund_unsupported_port',
+        'refund_insufficient_balance',
+        'not_enough_resource',
+        'refund_validation_failed',
+        'refund_transaction_not_found',
+        400,
+        401,
+        403,
+    ];
+
+    /**
+     * The codes of a service that failed while it was working on the refund.
+     */
+    private const array REFUND_UNCLEAR = ['refund_fee_calculation_failed', 'refund_service_error', 'server_error'];
 
     const PAYMENT_STATUS_FAILED = 'FAILED';
     const PAYMENT_STATUS_OK = 'OK';
@@ -31,7 +80,7 @@ class Vandar extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -46,8 +95,7 @@ class Vandar extends Driver
 
     /**
      * @return string
-     * @throws \GuzzleHttp\Exception\GuzzleException
-     * @throws \Shetabit\Multipay\Exceptions\PurchaseFailedException
+     * @throws PurchaseFailedException
      */
     public function purchase(): string|int|null
     {
@@ -68,26 +116,15 @@ class Vandar extends Driver
             'factorNumber' => $factorNumber,
         ];
 
-        $response = $this->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::PURCHASE_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                    ],
-                    'http_errors' => false,
-                ]
+        $responseBody = $this->fields($this->send(self::PURCHASE_URL, $data, PurchaseFailedException::class));
+
+        if (!$this->isSuccessful($responseBody) || empty($responseBody['token'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $this->errorOf($responseBody) ?? 'خطای ناشناخته ای رخ داده است.',
+                $this->codeOf($responseBody),
+                self::PURCHASE_REFUSALS
             );
-
-        $responseBody = json_decode($response->getBody()->getContents(), true);
-        $statusCode = (int) $responseBody['status'];
-
-        if ($statusCode !== 1) {
-            $errors = array_pop($responseBody['errors']);
-
-            throw new PurchaseFailedException($errors);
         }
 
         $this->invoice->transactionId($responseBody['token']);
@@ -103,69 +140,231 @@ class Vandar extends Driver
     }
 
     /**
+     * Verify payment
      *
-     * @throws \GuzzleHttp\Exception\GuzzleException
-     * @throws \Shetabit\Multipay\Exceptions\InvalidPaymentException
+     * The gateway answers a verification only once. When its answer is lost, inquiry() tells whether it was verified.
+     *
+     * @throws InvalidPaymentException
      */
     public function verify(): ReceiptInterface
     {
-        $token = $this->getRequest()->get('token');
+        $callbackToken = $this->getRequest()->get('token');
         $paymentStatus = $this->getRequest()->get('payment_status');
-        $data = [
-            'api_key' => $this->settings->merchantId,
-            'token' => $token
-        ];
+        $token = (string) $this->invoice->getTransactionId();
+
+        // the callback has to be about the token of the purchase
+        if ($token !== '' && is_scalar($callbackToken) && (string) $callbackToken !== $token) {
+            $this->notVerified('نشانه بازگشتی از درگاه با نشانه پرداخت مطابقت ندارد.');
+        }
+
+        if ($token === '') {
+            $token = is_scalar($callbackToken) ? (string) $callbackToken : '';
+        }
 
         if ($paymentStatus == self::PAYMENT_STATUS_FAILED) {
             $this->notVerified('پرداخت با شکست مواجه شد.');
         }
 
-        $response = $this->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::VERIFICATION_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                    ],
-                    'http_errors' => false,
-                ]
-            );
+        $responseBody = $this->fields($this->send(self::VERIFICATION_URL, [
+            'api_key' => $this->settings->merchantId,
+            'token' => $token,
+        ], InvalidPaymentException::class));
 
-        $responseBody = json_decode($response->getBody()->getContents(), true);
-        $statusCode = (int) $responseBody['status'];
-
-        if ($statusCode !== 1) {
-            if (isset($responseBody['error'])) {
-                $message = is_array($responseBody['error']) ? array_pop($responseBody['error']) : $responseBody['error'];
-            }
-
-            if (isset($responseBody['errors']) && is_array($responseBody['errors'])) {
-                $message = array_pop($responseBody['errors']);
-            }
-
-            $this->notVerified($message ?? '', $statusCode);
+        if (!$this->isSuccessful($responseBody)) {
+            $this->notVerified($this->errorOf($responseBody), $responseBody['status'] ?? 0);
         }
 
         $receipt = $this->createReceipt($token);
 
         $receipt->detail([
-            'amount' => $responseBody['amount'],
-            'realAmount' => $responseBody['realAmount'],
-            'wage' => $responseBody['wage'],
-            'cardNumber' => $responseBody['cardNumber'],
+            'amount' => $responseBody['amount'] ?? null,
+            'realAmount' => $responseBody['realAmount'] ?? null,
+            'wage' => $responseBody['wage'] ?? null,
+            'cardNumber' => $responseBody['cardNumber'] ?? null,
+            'transId' => $responseBody['transId'] ?? null,
+            'cid' => $responseBody['cid'] ?? null,
+            'paymentDate' => $responseBody['paymentDate'] ?? null,
         ]);
+        $receipt->withFacts($this->factsOf($responseBody));
+
+        // a payer who bears the fee pays more than the amount of the invoice
+        $this->requireInvoiceAmount($receipt, true);
 
         return $receipt;
     }
 
     /**
-     * Combine the configured base url with a relative endpoint path.
+     * Ask the gateway for the state of the payment, which never replaces verify().
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry(): Inquiry
+    {
+        $responseBody = $this->fields($this->send(self::INQUIRY_URL, [
+            'api_key' => $this->settings->merchantId,
+            'token' => $this->requireTransactionId(),
+        ], InvalidPaymentException::class));
+
+        $status = match ((int) ($responseBody['code'] ?? 0)) {
+            1 => PaymentStatus::PAID,
+            2 => PaymentStatus::SETTLED,
+            3, 4 => PaymentStatus::FAILED,
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        if ($status === PaymentStatus::UNKNOWN && !$this->isSuccessful($responseBody)) {
+            $this->notVerified($this->errorOf($responseBody), $responseBody['status'] ?? 0);
+        }
+
+        return new Inquiry('vandar', $status)
+            ->detail($responseBody)
+            ->withFacts($this->factsOf($responseBody));
+    }
+
+    /**
+     * Give the payment or a part of it, from 10,000 rials, back from the wallet of the merchant.
+     *
+     * The refund is a service of the business and not of the gateway: it takes the `business` (its English name in the
+     * panel) and an `accessToken`, which lives for 5 days and has to be renewed by the application. The invoice needs
+     * the `transId` detail of the receipt. A `refundKey` detail goes along as the unique number of the refund, so the
+     * gateway does not give the money back twice.
+     *
+     * @throws InvalidRefundException
+     */
+    public function refund(int|float|null $amount = null): ReceiptInterface
+    {
+        foreach (['accessToken', 'business'] as $setting) {
+            if (empty($this->settings->$setting)) {
+                throw new InvalidRefundException("The \"$setting\" setting of Vandar is missing.");
+            }
+        }
+
+        $transactionId = $this->invoice->getDetail('transId');
+
+        if (!is_scalar($transactionId) || (string) $transactionId === '') {
+            throw new InvalidRefundException('The "transId" of the receipt is missing.');
+        }
+
+        $data = array_filter([
+            'amount' => $amount === null ? null : (string) (int) round((float) $this->convertAmountToRial($amount)),
+            'payment_number' => $this->invoice->getDetail('refundKey'),
+            'description' => $this->invoice->getDetail('refundDescription'),
+        ], static fn (mixed $value): bool => $value !== null);
+
+        $path = sprintf(
+            self::REFUND_URL,
+            rawurlencode($this->settings->business),
+            rawurlencode((string) $transactionId)
+        );
+        $response = $this->ask('POST', rtrim($this->settings->apiBaseUrl ?? 'https://api.vandar.io', '/') . $path, [
+            // an empty list would not be the object the gateway reads
+            'json' => (object) $data,
+            'headers' => [
+                'Accept' => 'application/json',
+                'Authorization' => 'Bearer ' . $this->settings->accessToken,
+            ],
+        ], InvalidRefundException::class);
+
+        $responseBody = $this->fields($response);
+        $refund = $responseBody['data']['results'][0] ?? null;
+
+        if (!$this->isSuccessful($responseBody) || !is_array($refund) || !is_scalar($refund['id'] ?? null)) {
+            throw $this->isSuccessful($responseBody)
+                ? new UnclearRefundException('درگاه استرداد را پذیرفت اما شناسه آن را نداد.')
+                : $this->failure(
+                    InvalidRefundException::class,
+                    $this->errorOf($responseBody) ?? 'خطا در هنگام استرداد تراکنش رخ داده است.',
+                    $this->codeOf($responseBody) ?? $response->getStatusCode(),
+                    self::REFUND_REFUSALS,
+                    self::REFUND_UNCLEAR
+                );
+        }
+
+        return $this->createReceipt((string) $refund['id'])->detail($refund);
+    }
+
+    /**
+     * Vandar gives a part of a payment back too.
+     */
+    public static function supportsPartialRefunds(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Combine the configured base url with a relative endpoint path, in the configured version of the gateway.
      */
     protected function buildUrl(string $path): string
     {
-        return rtrim($this->settings->normalBaseUrl, '/') . $path;
+        $version = $this->settings->version ?? 'v3';
+
+        return rtrim($this->settings->normalBaseUrl, '/') . str_replace('/v3/', "/$version/", $path);
+    }
+
+    /**
+     * Send the given data to the payment gateway.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $path, array $data, string $exception): ResponseInterface
+    {
+        return $this->ask('POST', $this->buildUrl($path), [
+            'json' => $data,
+            'headers' => ['Accept' => 'application/json'],
+        ], $exception);
+    }
+
+    /**
+     * Whether the gateway did what it was asked.
+     */
+    private function isSuccessful(array $body): bool
+    {
+        return in_array($body['status'] ?? null, [1, '1'], true);
+    }
+
+    /**
+     * The documented name of the error in an answer.
+     */
+    private function codeOf(array $body): string|null
+    {
+        return is_string($body['code'] ?? null) && $body['code'] !== '' ? $body['code'] : null;
+    }
+
+    /**
+     * The message of the error in an answer, of which the gateway has a few shapes.
+     */
+    private function errorOf(array $body): string|null
+    {
+        foreach (['errors', 'error', 'message'] as $key) {
+            $error = $body[$key] ?? null;
+
+            while (is_array($error)) {
+                $error = array_pop($error);
+            }
+
+            if (is_string($error) && $error !== '') {
+                return $error;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The facts of a verification or an inquiry.
+     */
+    private function factsOf(array $body): PaymentFacts
+    {
+        return PaymentFacts::read(
+            amount: $body['amount'] ?? null,
+            referenceNumber: $body['refnumber'] ?? null,
+            cardNumber: $body['cardNumber'] ?? null,
+            cardHash: $body['cid'] ?? null,
+            fee: $body['wage'] ?? null,
+            paidAt: $body['paymentDate'] ?? null,
+        );
     }
 
     /**
