@@ -230,6 +230,8 @@ final class ClientFactory
         $curl = array_intersect_key((array) ($settings['curl'] ?? []), array_flip([
             CURLOPT_SSL_VERIFYPEER,
             CURLOPT_SSL_VERIFYHOST,
+            CURLOPT_PROXY_SSL_VERIFYPEER,
+            CURLOPT_PROXY_SSL_VERIFYHOST,
         ]));
         $ssl = array_intersect_key((array) ($settings['stream_context']['ssl'] ?? []), array_flip([
             'verify_peer',

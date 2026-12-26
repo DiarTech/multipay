@@ -16,16 +16,6 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | List of Drivers
-    |--------------------------------------------------------------------------
-    |
-    | These are the list of drivers to use for this package.
-    | You can change the name. Then you'll have to change
-    | it in the map array too.
-    |
-    */
-    /*
-    |--------------------------------------------------------------------------
     | Http client
     |--------------------------------------------------------------------------
     |
@@ -40,6 +30,16 @@ return [
     //     'verify' => '/path/to/ca-bundle.pem',
     // ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | List of Drivers
+    |--------------------------------------------------------------------------
+    |
+    | These are the list of drivers to use for this package.
+    | You can change the name. Then you'll have to change
+    | it in the map array too.
+    |
+    */
     'drivers' => [
         'bajet' => [
             'apiUrl' => 'https://jetpay.mybajet.ir',
@@ -333,6 +333,8 @@ return [
             'merchantId' => '',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'description' => 'payment using yekpay',
+            // whether to compare the amount of a verified payment; null does it when both currencies are the same one
+            'checkAmount' => null,
         ],
         'zarinpal' => [
             'normalBaseUrl' => 'https://payment.zarinpal.com',

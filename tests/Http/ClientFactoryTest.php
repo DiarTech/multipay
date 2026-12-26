@@ -62,6 +62,8 @@ class ClientFactoryTest extends TestCase
             'verify is empty' => [['verify' => '']],
             'curl without the peer' => [['curl' => [CURLOPT_SSL_VERIFYPEER => false]]],
             'curl without the host' => [['curl' => [CURLOPT_SSL_VERIFYHOST => 0]]],
+            'curl without the peer of a proxy' => [['curl' => [CURLOPT_PROXY_SSL_VERIFYPEER => false]]],
+            'curl without the host of a proxy' => [['curl' => [CURLOPT_PROXY_SSL_VERIFYHOST => 0]]],
             'a stream without the peer' => [['stream_context' => ['ssl' => ['verify_peer' => false]]]],
         ];
     }
