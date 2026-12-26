@@ -4,21 +4,74 @@ namespace Shetabit\Multipay\Drivers\Pasargad;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
-use Shetabit\Multipay\Invoice;
-use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
+use Shetabit\Multipay\Inquiry;
+use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
+use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use DateTimeZone;
 use DateTime;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
-class Pasargad extends Driver
+/**
+ * Pasargad Electronic Payment, with the services of its reference (last changed on 2026-11-11), read on 2026-12-26.
+ *
+ * Its refund service takes the whole number of the card of the payer, which this package never has, so it is left out.
+ *
+ * @see https://github.com/pep-ipg/Dorsa-IPG-pasargad/tree/main/docs
+ */
+class Pasargad extends Driver implements Inquirable, Reversible, Settleable
 {
     use HasIranCurrency;
+    use SortsAnswers;
 
+    private const int CONFIRMED = 13029;
+
+    private const int REVERSED = 13033;
+
+    private const int VERIFIED = 13034;
+
+    private const int ALREADY_VERIFIED = 13428;
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [
+        13000, 13001, 13003, 13010, 13017, 13028, 13047, 13055, 13068, 13078, 13099, 13300, 13301, 13350, 13351, 13353,
+        13354, 13365, 13376, 13391, 13394, 13399, 13402, 13422,
+    ];
+
+    /**
+     * The codes of a payment that was not made, that does not exist, or that was given back.
+     */
+    private const array PAYMENT_REFUSALS = [
+        13016, 13021, 13022, 13025, 13030, self::REVERSED, 13045, 13316, 13324, 13325,
+    ];
+
+    /**
+     * The codes of a payment that is not given back: not paid, settled already, or too late.
+     */
+    private const array REVERSAL_REFUSALS = [
+        13016, 13021, 13022, 13025, self::CONFIRMED, 13030, 13035, 13045, 13046, 13076, 13316, 13324, 13325, 13383,
+    ];
+
+    /**
+     * The codes of a gateway or a bank that is out of order, or that does not know either.
+     */
+    private const array UNCLEAR_CODES = [
+        '', 2, 500, 13005, 13015, 13084, 13085, 13087, 13090, 13091, 13096, 13097, 13319, 13329, 13339, 13370, 13377,
+    ];
     /**
      * Guzzle client
      */
@@ -37,7 +90,7 @@ class Pasargad extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -73,14 +126,6 @@ class Pasargad extends Driver
             PurchaseFailedException::class
         );
 
-        $statusCode = $paymentResult['resultCode'] ?? null;
-
-        if ($statusCode !== 0) {
-            $errorMessage = $this->translateStatus($statusCode, $paymentResult['resultMsg'] ?? null);
-
-            throw new PurchaseFailedException($errorMessage, (int) $statusCode);
-        }
-
         if (empty($paymentResult['data']['url'])) {
             throw new PurchaseFailedException($paymentResult['resultMsg'] ?? $this->getDefaultExceptionMessage());
         }
@@ -92,7 +137,10 @@ class Pasargad extends Driver
     }
 
     /**
-     * Verify payment
+     * Verify payment, which the gateway accepts within 10 minutes of it.
+     *
+     * It confirms the payment too, which is final at once. With the `autoSettle` setting off it only verifies it: call
+     * settle() to confirm it, or reverse() to give the money back, before the switch confirms it by itself.
      *
      * @throws InvalidPaymentException
      * @throws GuzzleException
@@ -121,43 +169,191 @@ class Pasargad extends Driver
             ]
         );
 
-        $statusCode = $invoiceInquiry['resultCode'] ?? null;
-
-        if ($statusCode !== 0) {
-            $errorMessage = $this->translateStatus($statusCode, $invoiceInquiry['resultMsg'] ?? null);
-
-            throw new InvalidPaymentException($errorMessage, (int) $statusCode);
-        }
-
-        if (empty($invoiceInquiry['data'])) {
+        if (empty($invoiceInquiry['data']) || !is_array($invoiceInquiry['data'])) {
             throw new InvalidPaymentException($invoiceInquiry['resultMsg'] ?? $this->getDefaultExceptionMessage());
         }
 
         $invoiceDetails = $invoiceInquiry['data'];
         $invoiceInquiryStatus = $invoiceDetails['status'] ?? null;
 
-        if ($invoiceInquiryStatus !== 0) {
-            $errorMessage = $this->translateStatus($invoiceInquiryStatus);
+        $isRepeated = $invoiceInquiryStatus === self::CONFIRMED;
 
-            throw new InvalidPaymentException($errorMessage, (int) $invoiceInquiryStatus);
+        if ($invoiceInquiryStatus !== 0 && $invoiceInquiryStatus !== self::VERIFIED && !$isRepeated) {
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatus(is_scalar($invoiceInquiryStatus) ? (string) $invoiceInquiryStatus : null),
+                is_scalar($invoiceInquiryStatus) ? (string) $invoiceInquiryStatus : null,
+                self::PAYMENT_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
+        // the payment is not verified yet, so the gateway gives a payment of another amount back by itself
         $amount = $this->convertAmountToRial($this->invoice->getAmount());
-        if ($amount != $invoiceDetails['amount']) {
+        if (!isset($invoiceDetails['amount']) || $amount != $invoiceDetails['amount']) {
             throw new InvalidPaymentException('Invalid amount');
         }
 
-        $paymentUrlId = $invoiceDetails['url'];
+        if ($isRepeated) {
+            throw new PreviouslyVerifiedException($this->translateStatus(self::CONFIRMED), self::CONFIRMED)
+                ->withReceipt($this->createReceipt([], $invoiceDetails));
+        }
 
-        $verifyResult = $this->sendRequest(
-            $baseUrl.'/api/payment/confirm-transactions',
-            [
-                'invoice' => $invoiceNumber,
-                'urlId' => $paymentUrlId
-            ]
-        );
+        $service = ($this->settings->autoSettle ?? true) ? 'confirm-transactions' : 'verify-payment';
+
+        try {
+            $verifyResult = $this->sendRequest(
+                $baseUrl.'/api/payment/'.$service,
+                [
+                    'invoice' => $invoiceNumber,
+                    'urlId' => $invoiceDetails['url'] ?? null
+                ]
+            );
+        } catch (InvalidPaymentException $exception) {
+            if (in_array($exception->getCode(), [self::CONFIRMED, self::ALREADY_VERIFIED], true)) {
+                throw new PreviouslyVerifiedException($exception->getMessage(), $exception->getCode())
+                    ->withReceipt($this->createReceipt([], $invoiceDetails));
+            }
+
+            throw $exception;
+        }
 
         return $this->createReceipt($verifyResult, $invoiceDetails);
+    }
+
+    /**
+     * Confirm the verified payment, which is final then. A payment that is confirmed already is fine.
+     *
+     * The invoice needs the `urlId` detail of the receipt.
+     *
+     * @throws InvalidPaymentException
+     * @throws GuzzleException
+     */
+    public function settle(): ReceiptInterface
+    {
+        try {
+            $result = $this->sendRequest(
+                $this->settings->baseUrl.'/api/payment/confirm-transactions',
+                $this->paymentKeys(InvalidPaymentException::class)
+            );
+        } catch (InvalidPaymentException $exception) {
+            if ($exception->getCode() !== self::CONFIRMED) {
+                throw $exception;
+            }
+
+            $result = [];
+        }
+
+        return $this->operationReceipt($result);
+    }
+
+    /**
+     * Ask the gateway for the state of the payment.
+     *
+     * @throws InvalidPaymentException
+     * @throws GuzzleException
+     */
+    public function inquiry(): Inquiry
+    {
+        $result = $this->sendRequest(
+            $this->settings->baseUrl.'/api/payment/payment-inquiry',
+            ['invoiceId' => $this->requireTransactionId()]
+        );
+        $payment = is_array($result['data'] ?? null) ? $result['data'] : [];
+
+        $status = match ($payment['status'] ?? null) {
+            0 => PaymentStatus::PAID,
+            self::VERIFIED => PaymentStatus::VERIFIED,
+            self::CONFIRMED => PaymentStatus::SETTLED,
+            self::REVERSED => PaymentStatus::REFUNDED,
+            13025 => PaymentStatus::FAILED,
+            // 2 is unknown at the gateway too, and a payment it does not find may still be made
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        return new Inquiry('Pasargad', $status)->detail($payment)->withFacts($this->factsOf($payment));
+    }
+
+    /**
+     * Take the whole payment back, before it is confirmed: verify() has to leave that out, with the `autoSettle`
+     * setting.
+     *
+     * The invoice needs the `urlId` detail of the receipt.
+     *
+     * @throws InvalidRefundException
+     * @throws GuzzleException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        try {
+            $result = $this->sendRequest(
+                $this->settings->baseUrl.'/api/payment/reverse-transactions',
+                $this->paymentKeys(InvalidRefundException::class),
+                'POST',
+                InvalidRefundException::class
+            );
+        } catch (InvalidRefundException $exception) {
+            // a payment that was reversed before is what was asked for
+            if ($exception->getCode() !== self::REVERSED) {
+                throw $exception;
+            }
+
+            $result = [];
+        }
+
+        return $this->operationReceipt($result);
+    }
+
+    /**
+     * The gateway takes a payment back within 25 minutes of it, unless the merchant has another time at the gateway.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 25;
+    }
+
+    /**
+     * What the gateway knows the payment of the invoice by.
+     *
+     * @param class-string<InvalidPaymentException> $exception thrown when the invoice misses one of them
+     *
+     * @throws InvalidPaymentException
+     */
+    private function paymentKeys(string $exception): array
+    {
+        $urlId = $this->invoice->getDetail('urlId');
+
+        if (!is_scalar($urlId) || (string) $urlId === '') {
+            throw new $exception('The "urlId" of the payment is missing.');
+        }
+
+        return ['invoice' => $this->requireTransactionId($exception), 'urlId' => $urlId];
+    }
+
+    /**
+     * The receipt of an operation on the payment of the invoice.
+     */
+    private function operationReceipt(array $result): Receipt
+    {
+        $reference = $this->invoice->getReferenceId() ?? (string) $this->invoice->getTransactionId();
+
+        return new Receipt('Pasargad', $reference)
+            ->detail('urlId', $this->invoice->getDetail('urlId'))
+            ->detail(is_array($result['data'] ?? null) ? $result['data'] : []);
+    }
+
+    /**
+     * The facts of a payment, by the names of the gateway.
+     */
+    private function factsOf(array $payment): PaymentFacts
+    {
+        return PaymentFacts::read(
+            amount: $payment['amount'] ?? null,
+            referenceNumber: $payment['referenceNumber'] ?? null,
+            cardNumber: $payment['maskedCardNumber'] ?? $payment['cardNumber'] ?? null,
+            cardHash: $payment['hashedCardNumber'] ?? null,
+            paidAt: $payment['requestDate'] ?? null,
+        );
     }
 
     /**
@@ -165,19 +361,18 @@ class Pasargad extends Driver
      */
     protected function createReceipt(array $verifyResult, array $invoiceDetails): Receipt
     {
-        $verifyResultData = $verifyResult['data'];
-        $referenceId = $invoiceDetails['transactionId'];
-        $trackId = $invoiceDetails['trackId'];
-        $referenceNumber = $invoiceDetails['referenceNumber'];
+        $verifyResultData = is_array($verifyResult['data'] ?? null) ? $verifyResult['data'] : [];
+        $payment = $verifyResultData + $invoiceDetails;
 
-        $receipt = new Receipt('Pasargad', $referenceId);
+        // the payment is verified by now, so a missing field must not fail it
+        $receipt = new Receipt('Pasargad', $invoiceDetails['transactionId'] ?? $payment['invoice'] ?? '');
 
-        $receipt->detail('TraceNumber', $trackId);
-        $receipt->detail('ReferenceNumber', $referenceNumber);
-        $receipt->detail('urlId', $invoiceDetails['url']);
-        $receipt->detail('MaskedCardNumber', $verifyResultData['maskedCardNumber']);
+        $receipt->detail('TraceNumber', $payment['trackId'] ?? null);
+        $receipt->detail('ReferenceNumber', $payment['referenceNumber'] ?? null);
+        $receipt->detail('urlId', $invoiceDetails['url'] ?? null);
+        $receipt->detail('MaskedCardNumber', $payment['maskedCardNumber'] ?? $payment['cardNumber'] ?? null);
 
-        return $receipt;
+        return $receipt->withFacts($this->factsOf($payment));
     }
 
     /**
@@ -393,6 +588,10 @@ class Pasargad extends Driver
             13417 => 'عملیات مورد نظر پیاده‌سازی نشده است',
             13418 => 'خطا در تاریخ درخواست',
             13419 => 'خطا در زمان ورود',
+            13034 => 'درخواست تایید تراکنش دریافت شده است',
+            13422 => 'آدرس آی‌پی پذیرنده نامعتبر است',
+            13426 => 'وضعیت تراکنش باید تایید شده باشد',
+            13428 => 'تراکنش قبلا تایید شده است',
         ];
 
         if ($status !== null && $status !== '' && is_numeric($status)) {
@@ -480,7 +679,7 @@ class Pasargad extends Driver
             ]
         );
 
-        $result = json_decode($response->getBody(), true);
+        $result = json_decode((string) $response->getBody(), true);
 
         $statusCode = $result['resultCode'] ?? null;
 
@@ -527,12 +726,21 @@ class Pasargad extends Driver
             ]
         );
 
-        $result = json_decode($response->getBody(), true);
+        $result = json_decode((string) $response->getBody(), true);
 
         $statusCode = $result['resultCode'] ?? null;
         if ($statusCode !== 0) {
-            $errorMessage = $this->translateStatus($statusCode, $result['resultMsg'] ?? null);
-            throw new $exception($errorMessage, (int) $statusCode);
+            throw $this->failure(
+                $exception,
+                $this->translateStatus($statusCode, $result['resultMsg'] ?? null),
+                $statusCode,
+                match ($exception) {
+                    PurchaseFailedException::class => self::PURCHASE_REFUSALS,
+                    InvalidRefundException::class => self::REVERSAL_REFUSALS,
+                    default => self::PAYMENT_REFUSALS,
+                },
+                self::UNCLEAR_CODES
+            );
         }
 
         return $result;
