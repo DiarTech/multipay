@@ -149,7 +149,8 @@ class Paypal extends Driver implements Inquirable, Refundable
         }
 
         $capture = $this->captureOf($result);
-        $status = $capture['status'] ?? self::COMPLETED;
+        // a completed order without the state of its payment does not tell whether the money was taken
+        $status = $capture['status'] ?? (($result['status'] ?? null) === self::COMPLETED ? '' : $result['status'] ?? null);
 
         if (($result['status'] ?? null) !== self::COMPLETED || !in_array($status, $this->takenStates(), true)) {
             throw $this->failure(
@@ -157,7 +158,7 @@ class Paypal extends Driver implements Inquirable, Refundable
                 'Purchase not completed',
                 $status,
                 self::REFUSALS,
-                [self::PENDING]
+                ['', self::PENDING]
             );
         }
 
@@ -201,7 +202,7 @@ class Paypal extends Driver implements Inquirable, Refundable
         $state = $order['status'] ?? null;
 
         if ($state === self::COMPLETED) {
-            $state = $this->captureOf($order)['status'] ?? self::COMPLETED;
+            $state = $this->captureOf($order)['status'] ?? null;
         }
 
         $status = match ($state) {

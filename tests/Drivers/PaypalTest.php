@@ -124,7 +124,9 @@ class PaypalTest extends DriverTestCase
         $driver = $this->driver();
         $this->fakeHttp($driver, [
             $this->jsonResponse(['access_token' => 'access-token']),
-            $this->jsonResponse(['id' => 'order-1', 'status' => 'COMPLETED'], 201),
+            $this->jsonResponse(['id' => 'order-1', 'status' => 'COMPLETED', 'purchase_units' => [
+                ['payments' => ['captures' => [['status' => 'COMPLETED']]]],
+            ]], 201),
         ]);
 
         $receipt = $driver->verify();
@@ -143,7 +145,9 @@ class PaypalTest extends DriverTestCase
         $driver = $this->driver([], (new Invoice)->transactionId('order-1'));
         $this->fakeHttp($driver, [
             $this->jsonResponse(['access_token' => 'access-token']),
-            $this->jsonResponse(['id' => 'order-1', 'status' => 'COMPLETED'], 201),
+            $this->jsonResponse(['id' => 'order-1', 'status' => 'COMPLETED', 'purchase_units' => [
+                ['payments' => ['captures' => [['status' => 'COMPLETED']]]],
+            ]], 201),
         ]);
 
         $driver->verify();

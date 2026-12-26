@@ -19,7 +19,7 @@ class PaypalServicesTest extends ServiceTestCase
         )->amount(10)->transactionId('order-1');
     }
 
-    private static function order(string $capture, string $value = '10.00', string $currency = 'USD'): array
+    private static function order(string|null $capture, string $value = '10.00', string $currency = 'USD'): array
     {
         return ['id' => 'order-1', 'status' => 'COMPLETED', 'purchase_units' => [['payments' => ['captures' => [[
             'id' => 'capture-1',
@@ -38,7 +38,7 @@ class PaypalServicesTest extends ServiceTestCase
     }
 
     #[DataProvider('untaken')]
-    public function testAnOrderWithoutItsPaymentIsNotVerified(string $capture, string $kind): void
+    public function testAnOrderWithoutItsPaymentIsNotVerified(string|null $capture, string $kind): void
     {
         $payment = $this->payment(self::order($capture), 201);
 
@@ -51,6 +51,7 @@ class PaypalServicesTest extends ServiceTestCase
             'declined' => ['DECLINED', self::REFUSED],
             'under review' => ['PENDING', self::UNCLEAR],
             'refunded' => ['REFUNDED', self::PLAIN],
+            'not told' => [null, self::UNCLEAR],
         ];
     }
 
@@ -87,6 +88,7 @@ class PaypalServicesTest extends ServiceTestCase
             [self::order('DECLINED'), PaymentStatus::FAILED],
             [self::order('PARTIALLY_REFUNDED'), PaymentStatus::REFUNDED],
             [['status' => 'NEW'], PaymentStatus::UNKNOWN],
+            [['status' => 'COMPLETED'], PaymentStatus::UNKNOWN],
         ];
     }
 
