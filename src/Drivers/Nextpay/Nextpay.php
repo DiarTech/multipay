@@ -5,17 +5,53 @@ namespace Shetabit\Multipay\Drivers\Nextpay;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Nextpay extends Driver
+/**
+ * Nextpay, with the services of its web page, which has no version and no date, read on 2026-12-26.
+ *
+ * @see https://nextpay.org/nx/docs
+ */
+class Nextpay extends Driver implements Reversible
 {
+    use AsksGateway;
     use HasIranCurrency;
 
+    private const int REVERSED = -90;
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [
+        -20, -22, -23, -24, -26, -27, -28, -30, -31, -32, -33, -35, -36, -39, -40, -43, -45, -46, -47, -48, -49, -50,
+        -51, -52, -60, -61, -62, -63, -64, -65, -66, -67, -68, -69, -70, -71, -73,
+    ];
+
+    /**
+     * The codes of a payment that the payer or the bank refused, or that does not exist.
+     */
+    private const array PAYMENT_REFUSALS = [-2, -4, -34, -37];
+
+    /**
+     * The codes of a payment that is not given back.
+     */
+    private const array REVERSAL_REFUSALS = [
+        -2, -4, -20, -21, -22, -24, -29, -33, -34, -35, -37, -39, -40, -91, -93, -94,
+    ];
+
+    /**
+     * The codes of a gateway or a bank that is out of order.
+     */
+    private const array UNCLEAR_CODES = [-41, -42, -44, -72, -92];
     public const string PURCHASE_URL = '/nx/gateway/token';
     public const string PAYMENT_URL = '/nx/gateway/payment/';
     public const string VERIFICATION_URL = '/nx/gateway/verify';
@@ -35,7 +71,7 @@ class Nextpay extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object)$settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -44,7 +80,6 @@ class Nextpay extends Driver
      * @return string
      *
      * @throws PurchaseFailedException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function purchase(): string|int|null
     {
@@ -79,22 +114,22 @@ class Nextpay extends Driver
             $data['allowed_card'] = $this->invoice->getDetails()['allowed_card'];
         }
 
-        $response = $this
-            ->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::PURCHASE_URL),
-                [
-                    'form_params' => $data,
-                    'http_errors' => false,
-                ]
-            );
-
-        $body = json_decode($response->getBody()->getContents(), true);
+        $body = $this->fields($this->ask(
+            'POST',
+            $this->buildUrl(self::PURCHASE_URL),
+            ['form_params' => $data],
+            PurchaseFailedException::class
+        ));
         $code = $body['code'] ?? '';
 
-        if ($code != -1) {
-            throw new PurchaseFailedException($this->translateStatusCode($code), $code);
+        if ($code != -1 || empty($body['trans_id'])) {
+            throw $this->failure(
+                PurchaseFailedException::class,
+                $this->translateStatusCode($code),
+                $code,
+                self::PURCHASE_REFUSALS,
+                self::UNCLEAR_CODES
+            );
         }
 
         $this->invoice->transactionId($body['trans_id']);
@@ -118,7 +153,6 @@ class Nextpay extends Driver
      *
      *
      * @throws InvalidPaymentException
-     * @throws \GuzzleHttp\Exception\GuzzleException
      */
     public function verify(): ReceiptInterface
     {
@@ -131,25 +165,72 @@ class Nextpay extends Driver
             'trans_id' => $transactionId,
         ];
 
-        $response = $this
-            ->client
-            ->request(
-                'POST',
-                $this->buildUrl(self::VERIFICATION_URL),
-                [
-                    'form_params' => $data,
-                    'http_errors' => false,
-                ]
-            );
-
-        $body = json_decode($response->getBody()->getContents(), true);
+        $body = $this->fields($this->ask(
+            'POST',
+            $this->buildUrl(self::VERIFICATION_URL),
+            ['form_params' => $data],
+            InvalidPaymentException::class
+        ));
         $code = $body['code'] ?? '';
 
         if ($code != 0) {
-            throw new InvalidPaymentException($this->translateStatusCode($code), $code);
+            throw $this->failure(
+                InvalidPaymentException::class,
+                $this->translateStatusCode($code),
+                $code,
+                self::PAYMENT_REFUSALS,
+                [-1, -3, ...self::UNCLEAR_CODES]
+            );
         }
 
-        return $this->createReceipt($body['Shaparak_Ref_Id']);
+        return $this->createReceipt($body['Shaparak_Ref_Id'])
+            ->detail($body)
+            ->withFacts(PaymentFacts::read(
+                // the gateway tells its amounts in toman
+                amount: is_numeric($body['amount'] ?? null) ? $body['amount'] * 10 : null,
+                referenceNumber: $body['Shaparak_Ref_Id'],
+                cardNumber: $body['card_holder'] ?? null,
+            ));
+    }
+
+    /**
+     * Take the whole payment back within 20 minutes of its verification.
+     *
+     * The invoice needs the transaction id and the amount of the payment.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse(): ReceiptInterface
+    {
+        $transactionId = $this->requireTransactionId(InvalidRefundException::class);
+
+        $body = $this->fields($this->ask('POST', $this->buildUrl(self::VERIFICATION_URL), ['form_params' => [
+            'api_key' => $this->settings->merchantId,
+            'trans_id' => $transactionId,
+            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'refund_request' => 'yes_money_back',
+        ]], InvalidRefundException::class));
+        $code = $body['code'] ?? '';
+
+        if ($code != self::REVERSED) {
+            throw $this->failure(
+                InvalidRefundException::class,
+                $this->translateStatusCode($code),
+                $code,
+                self::REVERSAL_REFUSALS,
+                self::UNCLEAR_CODES
+            );
+        }
+
+        return $this->createReceipt($transactionId)->detail($body);
+    }
+
+    /**
+     * The gateway takes a payment back within 20 minutes of its verification.
+     */
+    public static function reversalMinutes(): int|null
+    {
+        return 20;
     }
 
     /**
@@ -176,7 +257,7 @@ class Nextpay extends Driver
      *
      * @param $code
      */
-    private function translateStatusCode(int|string|null $code): string
+    private function translateStatusCode(mixed $code): string
     {
         $translations = [
             0 => 'پرداخت تکمیل و با موفقیت انجام شده است',
@@ -239,6 +320,6 @@ class Nextpay extends Driver
         ];
         $unknownError = 'خطای ناشناخته رخ داده است. در صورت کسر مبلغ از حساب حداکثر پس از 72 ساعت به حسابتان برمیگردد';
 
-        return array_key_exists($code, $translations) ? $translations[$code] : $unknownError;
+        return is_int($code) || is_string($code) ? $translations[$code] ?? $unknownError : $unknownError;
     }
 }
