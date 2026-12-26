@@ -34,5 +34,4 @@ class ScriptedDriver extends Driver
     {
         return ($this->settings->verify)($this->newHttpClient());
     }
-
 }

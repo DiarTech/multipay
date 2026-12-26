@@ -101,7 +101,9 @@ class SoapClientTest extends TestCase
             'an http address with its port' => [$wsdl, 'http://Gateway.test:80/pay', 'https://gateway.test/pay'],
             'an address of another port' => [$wsdl, 'http://gateway.test:8080/pay', 'http://gateway.test:8080/pay'],
             'an address of another host' => [$wsdl, 'http://other.test/pay', 'http://other.test/pay'],
-            'a service without https' => ['http://gateway.test/a?wsdl', 'http://gateway.test/a', 'http://gateway.test/a'],
+            'a service without https' => [
+                'http://gateway.test/a?wsdl', 'http://gateway.test/a', 'http://gateway.test/a',
+            ],
         ];
     }
 

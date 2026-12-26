@@ -85,7 +85,7 @@ class Atipay extends Driver
             'invoiceNumber'=>$order_id,
             'amount'=>$amount,
             'cellNumber'=>$mobile,
-            'description'=>$this->extractDetails('description') ?? $this->settings->description ?? null,
+            'description'=>$this->extractDetails('description') ?? $this->settings->description,
         ];
 
         $r = fn_atipay_get_token(

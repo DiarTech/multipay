@@ -4,8 +4,8 @@ namespace Shetabit\Multipay\Http;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
-use GuzzleHttp\Exception\RequestException;
 use InvalidArgumentException;
 use SoapClient;
 use SoapFault;
@@ -136,7 +136,9 @@ final class ClientFactory
                     && strcasecmp($host, (string) parse_url($this->url, PHP_URL_HOST)) === 0
                     && in_array(parse_url($url, PHP_URL_PORT), [null, 80], true);
 
-                return $isSecured ? (string) preg_replace('#^http://([^/:]+)(:80)?(?=/|$)#i', 'https://$1', $url) : $url;
+                return $isSecured
+                    ? (string) preg_replace('#^http://([^/:]+)(:80)?(?=/|$)#i', 'https://$1', $url)
+                    : $url;
             }
 
             /**
@@ -144,7 +146,7 @@ final class ClientFactory
              */
             private static function reason(GuzzleException $exception): string
             {
-                $response = $exception instanceof RequestException ? $exception->getResponse() : null;
+                $response = $exception instanceof BadResponseException ? $exception->getResponse() : null;
 
                 if ($response !== null) {
                     return ' (http status '.$response->getStatusCode().')';
