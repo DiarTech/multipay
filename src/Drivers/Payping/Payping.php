@@ -3,25 +3,68 @@
 namespace Shetabit\Multipay\Drivers\Payping;
 
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\GuzzleException;
+use Psr\Http\Message\ResponseInterface;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
+use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Exceptions\TimeoutException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\Traits\AsksGateway;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 
-class Payping extends Driver
+/**
+ * PayPing, with the services of its OpenAPI document (v3, last changed on 2026-12-13), read on 2026-12-26.
+ *
+ * @see https://docs.payping.ir/
+ */
+class Payping extends Driver implements Inquirable, Reversible
 {
+    use AsksGateway;
     use HasIranCurrency;
+
+    /**
+     * The codes of a purchase that was not accepted.
+     */
+    private const array PURCHASE_REFUSALS = [
+        101, 102, 103, 104, 105, 107, 111, 112, 113, 116, 117, 118, 137, 138, 158, 159, 160, 161, 162, 163, 164, 165,
+        166, 167, 168, 169,
+    ];
+
+    /**
+     * The codes of a payment that is not paid, does not exist, or was given back because it was verified too late.
+     */
+    private const array PAYMENT_REFUSALS = [121, 122, 127, 170];
+
+    /**
+     * The codes of a payment that can not be reversed, or not any more.
+     */
+    private const array REVERSAL_REFUSALS = [121, 122, 127, 134, 135, 170];
+
+    /**
+     * The codes of a gateway or a bank that is out of order, or still busy with the request.
+     */
+    private const array UNCLEAR_CODES = [106, 108, 109, 114, 130, 155, 156];
+
+    /**
+     * The codes of a payment that was verified before.
+     */
+    private const array VERIFIED_CODES = [110, 123];
 
     public const string PURCHASE_URL = '/v3/pay/';
     public const string PAYMENT_URL = '/v3/pay/start/';
     public const string VERIFICATION_URL = '/v3/pay/verify/';
+    public const string REVERSE_URL = '/v3/pay/reverse';
+    public const string INQUIRY_URL = '/v3/report/';
 
     /**
      * Payping Client.
@@ -39,7 +82,7 @@ class Payping extends Driver
     {
         $this->invoice($invoice);
         $this->settings = (object) $settings;
-        $this->client = new Client();
+        $this->client = $this->newHttpClient();
     }
 
     /**
@@ -92,30 +135,21 @@ class Payping extends Driver
             'clientRefId' => $this->invoice->getUuid(),
         ];
 
-        try {
-            $response = $this->client->request(
-                'POST',
-                $this->buildUrl(self::PURCHASE_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                        'Authorization' => 'bearer '.$this->settings->merchantId,
-                    ],
-                    'http_errors' => false,
-                ]
-            );
-        } catch (GuzzleException $exception) {
-            throw new PurchaseFailedException('ارتباط با درگاه پرداخت برقرار نشد.', 0, $exception);
+        // only a payment that was purchased as reversible can be reversed
+        if ($this->invoice->getDetail('isReversible') ?? $this->settings->isReversible ?? false) {
+            $data['isReversible'] = true;
         }
 
-        $body = @json_decode($response->getBody()->getContents(), true);
+        $response = $this->send('POST', self::PURCHASE_URL, PurchaseFailedException::class, $data);
+        $body = $this->fields($response);
         $statusCode = $response->getStatusCode();
 
         if ($statusCode !== 200) {
-            throw new PurchaseFailedException(
-                $this->errorMessage($body, $statusCode),
-                $this->errorCode($body) ?? $statusCode
+            throw $this->failureOf(
+                PurchaseFailedException::class,
+                $body,
+                $statusCode,
+                self::PURCHASE_REFUSALS
             );
         }
 
@@ -163,31 +197,22 @@ class Payping extends Driver
             throw new InvalidPaymentException('The transaction id of the payment is missing.');
         }
 
+        $callback = $this->callbackData();
+        $callbackCode = $this->extractResponseValue($callback, 'paymentCode');
+
+        // the callback has to be about the payment of the invoice
+        if ($callbackCode !== null && (!is_scalar($callbackCode) || (string) $callbackCode !== (string) $paymentCode)) {
+            $this->notVerified('اطلاعات بازگشتی از درگاه با اطلاعات پرداخت مطابقت ندارد.', 400);
+        }
+
         $data = [
             'paymentRefId' => $refId,
             'paymentCode' => $paymentCode,
             'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
         ];
 
-        try {
-            $response = $this->client->request(
-                'POST',
-                $this->buildUrl(self::VERIFICATION_URL),
-                [
-                    'json' => $data,
-                    'headers' => [
-                        'Accept' => 'application/json',
-                        'Authorization' => 'bearer '.$this->settings->merchantId,
-                    ],
-                    'http_errors' => false,
-                ]
-            );
-        } catch (GuzzleException $exception) {
-            throw new InvalidPaymentException('ارتباط با درگاه پرداخت برقرار نشد.', 0, $exception);
-        }
-
-        $body = @json_decode($response->getBody()->getContents(), true);
-
+        $response = $this->send('POST', self::VERIFICATION_URL, InvalidPaymentException::class, $data);
+        $body = $this->fields($response);
         $statusCode = $response->getStatusCode();
 
         // the gateway is still verifying the payment, and asks to verify it again
@@ -198,11 +223,20 @@ class Payping extends Driver
         if ($statusCode !== 200) {
             $code = $this->errorCode($body);
 
-            if ($statusCode === 409 && $code === 110) {
+            if (in_array($code, self::VERIFIED_CODES, true)) {
                 throw new PreviouslyVerifiedException('تراکنش قبلاً وریفای شده است', $code);
             }
 
-            $this->notVerified($this->errorMessage($body, $statusCode), $code ?? $statusCode);
+            throw $this->failureOf(
+                InvalidPaymentException::class,
+                $body,
+                $statusCode,
+                self::PAYMENT_REFUSALS
+            );
+        }
+
+        if ($body === []) {
+            $this->notVerified('درگاه پاسخ روشنی به درخواست تایید تراکنش نداد.', $statusCode);
         }
 
         $receipt = $this->createReceipt($refId);
@@ -211,7 +245,158 @@ class Payping extends Driver
             'cardNumber' => $this->extractResponseValue($body, 'cardNumber'),
         ]);
 
-        return $receipt;
+        return $receipt->withFacts(PaymentFacts::read(
+            amount: $this->rials($this->extractResponseValue($body, 'amount')),
+            referenceNumber: $refId,
+            cardNumber: $this->extractResponseValue($body, 'cardNumber'),
+            cardHash: $this->extractResponseValue($body, 'cardHashPan'),
+            fee: $this->rials($this->extractResponseValue($body, 'businessWage')),
+            paidAt: $this->utc($this->extractResponseValue($body, 'payedDate')),
+        ));
+    }
+
+    /**
+     * Ask the gateway for the state of the payment. The token needs the `pay:read` permission.
+     *
+     * The document tells the amount of a report in rials at one place and in toman at another, so it is no fact of the
+     * inquiry; the details hold it.
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry() : Inquiry
+    {
+        $path = self::INQUIRY_URL . rawurlencode($this->requireTransactionId());
+        $response = $this->send('GET', $path, InvalidPaymentException::class);
+        $body = $this->fields($response);
+        $state = $this->extractResponseValue($body, 'paymentStatus');
+
+        if ($response->getStatusCode() !== 200 || !is_numeric($state)) {
+            throw $this->failureOf(InvalidPaymentException::class, $body, $response->getStatusCode(), []);
+        }
+
+        $status = match ((int) $state) {
+            0 => PaymentStatus::PENDING,
+            5 => PaymentStatus::PAID,
+            10 => PaymentStatus::FAILED,
+            15 => PaymentStatus::VERIFIED,
+            20, 30 => PaymentStatus::REFUNDED,
+            25 => PaymentStatus::SETTLED,
+            default => PaymentStatus::UNKNOWN,
+        };
+
+        return new Inquiry('payping', $status)
+            ->detail($body)
+            ->withFacts(PaymentFacts::read(
+                referenceNumber: $this->extractResponseValue($body, 'ipgRefId'),
+                cardNumber: $this->extractResponseValue($body, 'cardNo'),
+                paidAt: $this->utc($this->extractResponseValue($body, 'payDate')),
+            ));
+    }
+
+    /**
+     * Take the whole payment back within 30 minutes of it.
+     *
+     * The payment has to be purchased as reversible, with the `isReversible` setting or detail. The invoice needs the
+     * reference id of the receipt.
+     *
+     * @throws InvalidRefundException
+     */
+    public function reverse() : ReceiptInterface
+    {
+        $refId = $this->requireReferenceId(InvalidRefundException::class);
+        $response = $this->send('POST', self::REVERSE_URL, InvalidRefundException::class, [
+            'paymentRefId' => is_numeric($refId) ? (int) $refId : $refId,
+            'paymentCode' => $this->requireTransactionId(InvalidRefundException::class),
+        ]);
+        $body = $this->fields($response);
+
+        if ($response->getStatusCode() !== 200 || $body === []) {
+            throw $this->failureOf(
+                InvalidRefundException::class,
+                $body,
+                $response->getStatusCode(),
+                self::REVERSAL_REFUSALS
+            );
+        }
+
+        return $this->createReceipt($refId)->detail($body);
+    }
+
+    /**
+     * The gateway takes a payment back within 30 minutes of it.
+     */
+    public static function reversalMinutes() : int|null
+    {
+        return 30;
+    }
+
+    /**
+     * Send the given data to the payment gateway.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
+     *
+     * @throws PurchaseFailedException|InvalidPaymentException
+     */
+    private function send(string $method, string $path, string $exception, array|null $data = null) : ResponseInterface
+    {
+        return $this->ask($method, $this->buildUrl($path), [
+            ...($data === null ? [] : ['json' => $data]),
+            'headers' => [
+                'Accept' => 'application/json',
+                'Authorization' => 'bearer '.$this->settings->merchantId,
+            ],
+        ], $exception);
+    }
+
+    /**
+     * The exception for an error answer of the gateway.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     * @param list<int>                                                     $refusals
+     */
+    private function failureOf(
+        string $exception,
+        array $body,
+        int $statusCode,
+        array $refusals
+    ) : PurchaseFailedException|InvalidPaymentException {
+        $code = $this->errorCode($body);
+
+        return $this->failure(
+            $exception,
+            $this->errorMessage($body, $statusCode),
+            $code ?? $statusCode,
+            $code === null ? [] : $refusals,
+            // 202 and 502 ask to send the request again
+            [...self::UNCLEAR_CODES, ...($code === null ? [202, 502] : [])]
+        );
+    }
+
+    /**
+     * An amount of the gateway, which is in toman, in rials.
+     */
+    private function rials(mixed $toman) : int|float|null
+    {
+        return is_numeric($toman) ? $toman * 10 : null;
+    }
+
+    /**
+     * A time of the gateway, which is in UTC without telling it.
+     */
+    private function utc(mixed $time) : mixed
+    {
+        return is_string($time) && preg_match('/\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/', $time) === 1 ? $time . 'Z' : $time;
+    }
+
+    /**
+     * The `data` of the callback.
+     */
+    private function callbackData() : array|null
+    {
+        $data = $this->getRequest()->input('data');
+        $callback = is_string($data) ? json_decode($data, true) : null;
+
+        return is_array($callback) ? $callback : null;
     }
 
     /**
@@ -219,9 +404,8 @@ class Payping extends Driver
      */
     private function callbackReferenceId() : string|int|null
     {
-        $data = $this->getRequest()->input('data');
-        $callback = is_string($data) ? json_decode($data, true) : null;
-        $refId = is_array($callback)
+        $callback = $this->callbackData();
+        $refId = $callback !== null
             ? $this->extractResponseValue($callback, 'paymentRefId')
             : $this->getRequest()->input('refid');
 
