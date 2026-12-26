@@ -28,7 +28,7 @@ responses. Try a gateway with a payment of your own before you rely on a refund 
 | fanavacard | [Token based REST 1/4](https://fanavacard.ir/?page_id=489), 1399/08/28 | - | yes, no limit told | not documented | - | The states of its inquiry are not told. |
 | gooyapay | [Web service](https://gooyapay.ir/public/document) | - | not documented | not documented | - | |
 | irandargah | none for the first version any more | - | - | - | - | Use `irandargahv2`. |
-| irandargahv2 | [API 2.5.4](https://docs.irandargah.com/) | - | not documented | part | yes | The refund is only in the SDK of the company (1.1.0). |
+| irandargahv2 | [API 2.5.4](https://docs.irandargah.com/) | - | not documented | part | yes | The refund is only in the SDK of the company (1.1.0). A repeated key counts for 24 hours. |
 | irankish | [Technical guide V11](https://www.irankish.com/App_Data_Public/IPG/IPG_TechnicalGuide.V11.pdf), 1405/02/26; the inquiry in V9, 1399/10/09 | 20 min | the same day, until 23:45 minus the time set for the merchant | not documented | yes | |
 | jibit | [PPG 3.2.0](https://napi.jibit.ir/ppg/v3/static/docs/index.html), 2025-06-10 | 15 min | yes, when it is enabled; no limit told | part | yes | |
 | minipay | not found in public | - | - | - | - | |

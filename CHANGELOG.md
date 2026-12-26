@@ -27,6 +27,12 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
   brings that back.
 - **Digipay:** the purchase keeps its providerId as the `purchaseProviderId` detail. Store it, and give it to `verify()`.
   A refund request needs an id of its own, in `refundKey` or `providerId`.
+- **Cryptomus:** the purchase fails when the gateway answers with an invoice of another amount for the same order id.
+- **Paypal:** a completed order whose answer does not tell the state of its payment is an unclear payment.
+- **Daracard:** the purchase fails when the gateway gives no token.
+- **Zarinpal and Pna:** a payment that was verified before throws a `PreviouslyVerifiedException` when the invoice has no
+  transaction id, since the browser of the payer brought it.
+- The errors of Guzzle and of the SOAP client, which some drivers let through, come out as the exceptions of the package.
 - The settings of a driver hold a closure in `http.handler`, so do not serialize a driver.
 - A log that writes the previous exceptions too may hold the url and a part of the answer of the gateway.
 
@@ -60,8 +66,10 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - An answer that is missing, empty or no document does not cause a warning or a `TypeError` in a driver any more.
 - **Behpardakht:** a payment that is verified but not settled has a state of its own, and a payment that was accepted
   before is never given back.
-- A payment that was verified before has its receipt in Aqayepardakht, Bajet, Behpardakht, Bitpay, Gooyapay, IranDargah,
-  Novinopay, Panapal, Pasargad, Pna, Sadad and Sepehr. Zibal tells it with `inquiry()`.
+- Cryptomus, Parspal, Xendit and Yekpay compare the amount or the currency of a payment, as far as the gateway tells it.
+- A payment that was verified before has its receipt, when the invoice has its transaction id, in Aqayepardakht,
+  Bajet, Behpardakht, Bitpay, Gooyapay, IranDargah, Novinopay, Panapal, Pasargad, Pna, Sadad and Sepehr. Zibal tells it
+  with `inquiry()`.
 - The description of a SOAP service is read with the proxy and the time limits of the application, and a service whose
   description came over https is not called over http.
 

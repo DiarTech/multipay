@@ -443,7 +443,9 @@ try {
 ```
 
 Do not take the receipt of a repeated payment for the payment of an order before you made sure that no other order has its
-reference id.
+reference id. When the invoice has no transaction id, the exception has no receipt: the gateway was asked about what the
+browser of the payer brought. Zarinpal and Pna give a repeated payment its receipt again without an exception, when the
+invoice has the transaction id.
 
 ##### The facts of a payment
 
@@ -620,20 +622,34 @@ details a feature needs on the receipt: store them with the order, and give them
   reference id; **fanavacard** the `RefNum` detail.
 - **zibal**: `refund()` needs the `accessToken` and the `refundAccountId` of the platform. **vandar**: the `business`,
   the `accessToken` and the `transId` detail. **shepa**: the `transaction_id` detail.
-- **irandargahv2**: the second version of the services of IranDargah, with a token. Its refund may still wait at the
-  gateway, which the `pending` detail tells.
+- **irandargahv2**: the second version of the services of IranDargah, with a token. A refund that the bank leaves open
+  throws an `UnclearRefundException`: repeat it with the same `refundKey` within 24 hours. A refund that failed needs
+  another key. Every purchase is a new one, unless you give the same `purchaseKey` detail again.
+- **cryptomus**: the gateway answers an order id it knows with its old invoice. The purchase fails when that one is of
+  another amount: give another `orderId` detail then.
+- **yekpay**: the gateway does not tell in which currency the paid amount is, so it is compared only when
+  `fromCurrencyCode` and `toCurrencyCode` are the same, or with the `checkAmount` setting on. **Give `verify()` the
+  transaction id of the purchase**: without it, a payer can come back with the payment of another order.
+- **parspal** and **digify**: the gateway verifies what the browser of the payer brings. Refuse a reference id that
+  another order of yours has already, and give `verify()` of digify the transaction id of the purchase. Digify does not
+  document the amount it answers with, so compare the details of its receipt with your order.
+- **skrill**: `refund()` takes the amount in the currency of your account at Skrill, so a part of a payment in another
+  currency is not refunded. The driver asks the gateway for both currencies when the invoice does not have the
+  `currency` and the `mb_currency` detail of the receipt.
 - **stripe** refunds by the reference id, and **paypal** by the `captureId` detail of the receipt. **xendit** needs the `payment_id` detail, and takes the reason from `refundReason`. **cryptomus** needs the
   address of the payer in `refundAddress`.
 - A driver with a `refundKey` detail sends it as the id of the refund, so that the gateway makes one refund of a request
   that is repeated. Give every refund a key of its own, store it before you ask, and repeat an unclear refund with the
-  same key.
+  same key. **xendit** and **vandar** do not document that they take a key only once: look an unclear refund up at the
+  gateway before you repeat it. **behpardakht** does not refund without a key, and its guide asks to look a refund up
+  after every code but the success.
 - **asanpardakht**: `verify()` settles the payment already, unless the `autoSettle` setting is off. `refund()` and `cancel()` use the reference id, which is
   the `payGateTranID` of the gateway. `refund()` reverses the whole payment, so it takes no other amount.
 - **bajet**: `inquiry()` uses the transaction id, and does not settle the payment.
 - **digipay**: the purchase needs the mobile number of the payer in the `phone`, `cellphone` or `mobile` detail. The
   `providerId` detail sets the providerId of the purchase, which is the uuid of the invoice without it, and the
   purchase keeps it as the `purchaseProviderId` detail of the invoice: store it, and give it back to `verify()`, which
-  sends the providerId of the callback without it. It needs the amount of the invoice: a callback of another amount is not verified, so Digipay
+  sends the `providerId` detail without it, and the providerId of the callback without both. It needs the amount of the invoice: a callback of another amount is not verified, so Digipay
   reverses its payment after 3 minutes, and an answer of another amount throws too, although Digipay verified that
   payment, which then has to be refunded. The features use the reference id (the tracking code) and need the `type`
   detail, the type of the ticket that the gateway sends to your callback: `$payment->detail('type', $type)`.
@@ -641,7 +657,8 @@ details a feature needs on the receipt: store them with the order, and give them
   `purchaseProviderId` detail, or the `providerId` one, or the transaction id. The page of Digipay does not have this
   reverse any more: with `reverseWholeRefund` off, a refund request gives the whole amount back. `refund()` with an
   amount sends a refund request for it, and needs a `refundKey` detail (or a `providerId` one): an id of its own for
-  every refund, not the providerId of the purchase. The `refundType` detail tells another type than the one of the
+  every refund, not the providerId of the purchase, which is only checked when the invoice has the `purchaseProviderId`
+  detail. The `refundType` detail tells another type than the one of the
   ticket. `settle()`
   tells Digipay that the goods were delivered: it also needs the `invoiceNumber`, `deliveryDate` and `products`
   details, and works for tickets of type 5 and 13 only. `deliveryDate` is a `DateTimeInterface`, or a `Y-m-d` date
