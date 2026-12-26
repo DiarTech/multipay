@@ -44,6 +44,8 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
 
     private const int ALREADY_VERIFIED = 13428;
 
+    private const int ALREADY_SETTLED = 13046;
+
     /**
      * The codes of a purchase that was not accepted.
      */
@@ -176,7 +178,10 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
         $invoiceDetails = $invoiceInquiry['data'];
         $invoiceInquiryStatus = $invoiceDetails['status'] ?? null;
 
-        $isRepeated = $invoiceInquiryStatus === self::CONFIRMED;
+        $autoSettle = $this->settings->autoSettle ?? true;
+        // a payment that is only verified still has to be confirmed, unless the application does that itself
+        $isRepeated = $invoiceInquiryStatus === self::CONFIRMED
+            || ($invoiceInquiryStatus === self::VERIFIED && !$autoSettle);
 
         if ($invoiceInquiryStatus !== 0 && $invoiceInquiryStatus !== self::VERIFIED && !$isRepeated) {
             throw $this->failure(
@@ -195,11 +200,14 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
         }
 
         if ($isRepeated) {
-            throw new PreviouslyVerifiedException($this->translateStatus(self::CONFIRMED), self::CONFIRMED)
+            throw new PreviouslyVerifiedException(
+                $this->translateStatus($invoiceInquiryStatus),
+                $invoiceInquiryStatus
+            )
                 ->withReceipt($this->createReceipt([], $invoiceDetails));
         }
 
-        $service = ($this->settings->autoSettle ?? true) ? 'confirm-transactions' : 'verify-payment';
+        $service = $autoSettle ? 'confirm-transactions' : 'verify-payment';
 
         try {
             $verifyResult = $this->sendRequest(
@@ -237,7 +245,7 @@ class Pasargad extends Driver implements Inquirable, Reversible, Settleable
                 $this->paymentKeys(InvalidPaymentException::class)
             );
         } catch (InvalidPaymentException $exception) {
-            if ($exception->getCode() !== self::CONFIRMED) {
+            if (!in_array($exception->getCode(), [self::CONFIRMED, self::ALREADY_SETTLED], true)) {
                 throw $exception;
             }
 

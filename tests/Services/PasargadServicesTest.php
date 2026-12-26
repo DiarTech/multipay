@@ -104,6 +104,17 @@ class PasargadServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAVerifiedPaymentWaitsForTheConfirmationOfTheApplication(): void
+    {
+        $payment = $this->payment([self::inquired(['status' => 13034])], ['autoSettle' => false]);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertSame(13034, $exception->getCode());
+        $this->assertNotNull($exception->getReceipt());
+        $this->assertCount(2, $this->sent);
+    }
+
     #[DataProvider('states')]
     public function testVerifySortsTheStateOfThePayment(int $state, string $kind): void
     {
@@ -155,7 +166,7 @@ class PasargadServicesTest extends ServiceTestCase
 
     public static function settlements(): array
     {
-        return ['confirmed' => [0], 'confirmed before' => [13029]];
+        return ['confirmed' => [0], 'confirmed before' => [13029], 'settled before' => [13046]];
     }
 
     #[DataProvider('reversals')]
