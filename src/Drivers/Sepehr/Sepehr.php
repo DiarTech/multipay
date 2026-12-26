@@ -9,7 +9,6 @@ use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
-use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
@@ -154,7 +153,7 @@ class Sepehr extends Driver implements Reversible
             $this->requireExactAmount($receipt, 'مبلغ واریز با قیمت محصول برابر نیست');
 
             if ($status === 'Duplicate') {
-                throw new PreviouslyVerifiedException('این تراکنش قبلا تایید شده است.')->withReceipt($receipt);
+                throw $this->verifiedBefore('این تراکنش قبلا تایید شده است.', 0, $receipt);
             }
 
             return $receipt;

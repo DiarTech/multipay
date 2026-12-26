@@ -72,12 +72,23 @@ class SepehrServicesTest extends ServiceTestCase
     {
         $payment = $this->paymentWith('sepehr', [
             $this->answer(['Status' => 'Duplicate', 'ReturnId' => '10000']),
-        ], [], self::CALLBACK)->amount(1000);
+        ], [], self::CALLBACK)->amount(1000)->transactionId('token-1');
 
         $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
 
         $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
         $this->assertSame(10000, $exception->getReceipt()?->getFacts()->amount);
+    }
+
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $payment = $this->paymentWith('sepehr', [
+            $this->answer(['Status' => 'Duplicate', 'ReturnId' => '10000']),
+        ], [], self::CALLBACK)->amount(1000);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
     }
 
     #[DataProvider('successes')]

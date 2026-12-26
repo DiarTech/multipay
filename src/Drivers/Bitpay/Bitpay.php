@@ -6,7 +6,6 @@ use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
-use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
@@ -154,8 +153,7 @@ class Bitpay extends Driver
         $this->requireInvoiceAmount($receipt);
 
         if ($statusCode === self::ALREADY_VERIFIED) {
-            throw (new PreviouslyVerifiedException($this->paymentTranslateStatus($statusCode), $statusCode))
-                ->withReceipt($receipt);
+            throw $this->verifiedBefore($this->paymentTranslateStatus($statusCode), $statusCode, $receipt);
         }
 
         return $receipt;

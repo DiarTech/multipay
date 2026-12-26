@@ -42,6 +42,17 @@ class BitpayServicesTest extends ServiceTestCase
         $this->assertSame('777', $exception->getReceipt()?->getReferenceId());
     }
 
+    public function testARepeatedPaymentOfTheCallbackAloneHasNoReceipt(): void
+    {
+        $payment = $this->paymentWith('bitpay', [
+            $this->answer(['status' => 11] + self::VERIFIED),
+        ], ['currency' => IranCurrency::TOMAN], ['trans_id' => '777', 'id_get' => '55'])->amount(1000);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertNull($exception->getReceipt());
+    }
+
     public function testVerifyRefusesAnotherAmount(): void
     {
         $payment = $this->payment(['amount' => '9000'] + self::VERIFIED);
