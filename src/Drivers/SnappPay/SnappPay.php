@@ -248,8 +248,13 @@ class SnappPay extends Driver implements
         }
 
         $body = json_decode($response->getBody()->getContents(), true);
+        $token = $body['access_token'] ?? null;
 
-        return $body['access_token'];
+        if (!is_string($token) || $token === '') {
+            throw new $exception('خطا در هنگام احراز هویت.');
+        }
+
+        return $token;
     }
 
     /**

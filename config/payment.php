@@ -454,6 +454,7 @@ return [
             'currency' => IranCurrency::TOMAN,
         ],
         'toman' => [
+            // of an older version: the document of the gateway has https://api.tomanpay.net/escrow/api/v2
             'base_url' => 'https://escrow-api.toman.ir/api/v1',
             'shop_slug' => '',
             'auth_code' => '',
@@ -476,6 +477,7 @@ return [
             'currency' => IranCurrency::TOMAN,
         ],
         'snapppay' => [
+            // the address for tests: SnappPay gives you the one of real payments with your contract
             'apiPaymentUrl' => 'https://fms-gateway-staging.apps.public.teh-1.snappcloud.io',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'username' => 'username',
@@ -493,6 +495,7 @@ return [
             'password' => '',
             'callbackUrl' => 'http://yoursite.com/path/to',
             'description' => 'payment using daracard',
+            'currency' => IranCurrency::TOMAN,
             'orderId' => '',
         ],
         'digify' => [

@@ -6,7 +6,9 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Payment;
 
 /**
@@ -256,5 +258,57 @@ class UndocumentedServicesTest extends ServiceTestCase
         ])->amount(1000)->transactionId('payment-1')->verify();
 
         $this->assertSame('payment-1', $receipt->getReferenceId());
+    }
+
+    public function testDigifyIsAskedWithTheOrderOfThePurchaseAndNotTheOneOfTheBrowser(): void
+    {
+        $payment = $this->paymentWith('digify', [
+            $this->answer(['order_uuid' => 'uuid-1', 'order_start_url' => 'https://digify.test/pay']),
+            $this->answer(['is_paid' => true, 'status' => 9, 'reference_code' => 'reference-1']),
+        ], ['baseUrl' => 'https://digify.test'], ['order_uuid' => 'uuid-1', 'merchant_order_id' => 'another']);
+
+        $payment->purchase(new Invoice()->uuid('order-1')->amount(1000));
+        $payment->verify();
+
+        $this->assertSame(['merchant_unique_id' => 'order-1'], $this->sentJson(1));
+    }
+
+    public function testALoginOfSnappPayWithoutATokenIsNoLogin(): void
+    {
+        foreach ([['error' => 'x'], ['access_token' => ''], ['access_token' => ['x']]] as $answer) {
+            $payment = $this->paymentWith('snapppay', [$this->answer($answer)])
+                ->amount(1000)
+                ->transactionId('token-1');
+
+            $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+            $this->assertCount(1, $this->sent);
+        }
+    }
+
+    public function testTheAmountOfDaracardFollowsItsCurrency(): void
+    {
+        foreach ([[IranCurrency::TOMAN, 10000], [IranCurrency::RIAL, 1000]] as [$currency, $expected]) {
+            $this->paymentWith('daracard', [$this->answer(['ResultData' => ['PurchaseToken' => 'token-1']])], [
+                'currency' => $currency,
+                'merchantId' => base64_encode('123456789012345678901234'),
+            ])->purchase(new Invoice()->amount(1000));
+
+            $this->assertSame($expected, $this->sentJson()['Amount']);
+        }
+    }
+
+    public function testTheCallbackOfRayanpayKeepsItsOwnQuery(): void
+    {
+        $this->paymentWith('rayanpay', [
+            $this->answer(['accessToken' => 'token-1']),
+            $this->answer(['accessToken' => 'token-1']),
+            $this->answer(['bankRedirectHtml' => '<input name="RefId" value="ref-1">']),
+        ], ['callbackUrl' => 'https://shop.test/callback?order=5'])
+            ->purchase(new Invoice()->amount(20000)->detail('mobile', '989120000000'));
+
+        $callback = $this->sentJson(count($this->sent) - 1)['callbackUrl'];
+
+        $this->assertStringStartsWith('https://shop.test/callback?order=5&referenceId=', $callback);
+        $this->assertSame(1, substr_count($callback, '?'));
     }
 }

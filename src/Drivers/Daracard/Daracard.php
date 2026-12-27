@@ -5,6 +5,7 @@ namespace Shetabit\Multipay\Drivers\Daracard;
 use Carbon\Carbon;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
@@ -128,7 +129,8 @@ class Daracard extends Driver
 
     protected function token(): array
     {
-        $amount = $this->invoice->getAmount()*10;
+        // the settings of an older version have no currency: their amounts are in toman
+        $amount = $this->invoice->getAmount() * ($this->settings->currency ?? IranCurrency::TOMAN)->ratio();
         $orderId = $this->settings->orderId;
 
         $signData = $this->generateSignData($orderId, $amount);

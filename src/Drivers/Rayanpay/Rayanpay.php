@@ -100,7 +100,9 @@ class Rayanpay extends Driver
 
         $referenceId = hexdec(uniqid());
 
-        $callback = $this->settings->callbackUrl . '?referenceId=' . $referenceId . '&price=' . $amount . '&mobile=' . $mobile;
+        $callback = $this->settings->callbackUrl
+            . (str_contains((string) $this->settings->callbackUrl, '?') ? '&' : '?')
+            . 'referenceId=' . $referenceId . '&price=' . $amount . '&mobile=' . $mobile;
 
         $data = [
             'referenceId' => $referenceId,
