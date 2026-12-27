@@ -339,4 +339,17 @@ class IranDargahServicesTest extends ServiceTestCase
 
         $this->assertSame('order-1', $this->sentJson(1)['orderId']);
     }
+
+    public function testVerifySendsTheKeptOrderIdInAnotherRequest(): void
+    {
+        foreach ([['purchaseOrderId' => 'order-1'], []] as $details) {
+            $payment = $this->paymentWith('irandargah', [
+                $this->answer(['status' => 100, 'refId' => 'ref-1']),
+            ], [], ['code' => '100', 'orderId' => 'another']);
+
+            $payment->transactionId('authority-1')->detail($details)->amount(1000)->verify();
+
+            $this->assertSame($details['purchaseOrderId'] ?? 'another', $this->sentJson()['orderId']);
+        }
+    }
 }

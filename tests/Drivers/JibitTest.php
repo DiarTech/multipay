@@ -435,4 +435,49 @@ class JibitTest extends DriverTestCase
 
         $this->assertSame(['Bearer token-1', 'Bearer token-2', 'Bearer token-1'], $tokens);
     }
+
+    public function testAnExpiredTokenIsRefreshedWithTheTokenOfItsOwnMerchant(): void
+    {
+        $this->server->queue([
+            $this->stubResponse(['accessToken' => 'token-1', 'refreshToken' => 'refresh-1']),
+            $this->stubResponse(['purchaseId' => 1, 'pspSwitchingUrl' => 'https://jibit.test/1']),
+            $this->stubResponse(['accessToken' => 'token-2', 'refreshToken' => 'refresh-2']),
+            $this->stubResponse(['purchaseId' => 2, 'pspSwitchingUrl' => 'https://jibit.test/2']),
+            $this->stubResponse(['accessToken' => 'token-3', 'refreshToken' => 'refresh-3']),
+            $this->stubResponse(['purchaseId' => 3, 'pspSwitchingUrl' => 'https://jibit.test/3']),
+        ]);
+
+        // the same key with another secret is another login
+        foreach (['secret-1', 'secret-2', 'secret-1'] as $index => $secret) {
+            if ($index === 2) {
+                $this->forgetToken('Bearer token-1');
+            }
+
+            $this->driver(['apiSecret' => $secret], new Invoice()->amount(1000)->detail('mobile', '09120000000'))
+                ->purchase();
+        }
+
+        $requests = $this->server->requests();
+
+        $this->assertStringEndsWith('/tokens/refresh', $requests[4]['uri']);
+        $this->assertSame('refresh-1', json_decode($requests[4]['body'], true)['refreshToken']);
+        $this->assertSame('Bearer token-3', array_change_key_case($requests[5]['headers'])['authorization']);
+    }
+
+    private function forgetToken(string $token): void
+    {
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->tokenStoragePath, \FilesystemIterator::SKIP_DOTS)
+        );
+        $forgotten = 0;
+
+        foreach (iterator_to_array($files, false) as $file) {
+            if (str_contains((string) file_get_contents($file->getPathname()), $token)) {
+                unlink($file->getPathname());
+                $forgotten++;
+            }
+        }
+
+        $this->assertSame(1, $forgotten);
+    }
 }
