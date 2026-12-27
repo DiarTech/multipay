@@ -140,14 +140,14 @@ class JibitClient
      */
     private function generateToken(bool $isForce = false) : string
     {
-        if ($isForce === false && $this->cache->has('accessToken')) {
-            $accessToken = $this->cache->get('accessToken');
+        if ($isForce === false && $this->cache->has($this->cacheKey('accessToken'))) {
+            $accessToken = $this->cache->get($this->cacheKey('accessToken'));
 
             $this->setAccessToken($accessToken);
 
             return $accessToken;
         }
-        if ($this->cache->has('refreshToken')) {
+        if ($this->cache->has($this->cacheKey('refreshToken'))) {
             try {
                 return $this->refreshTokens();
             } catch (PurchaseFailedException $exception) {
@@ -162,6 +162,14 @@ class JibitClient
     }
 
     /**
+     * The key of a token in the cache, whose folder the terminals of more merchants may share.
+     */
+    private function cacheKey(string $token): string
+    {
+        return $token . '-' . hash('xxh128', $this->baseUrl . '|' . $this->apiKey . '|' . $this->secretKey);
+    }
+
+    /**
      * Refresh tokens
      * @throws PurchaseFailedException
      * @throws InvalidArgumentException
@@ -169,8 +177,8 @@ class JibitClient
     private function refreshTokens(): string
     {
         $data = [
-            'accessToken' => str_replace('Bearer ', '', (string) $this->cache->get('accessToken')),
-            'refreshToken' => $this->cache->get('refreshToken'),
+            'accessToken' => str_replace('Bearer ', '', (string) $this->cache->get($this->cacheKey('accessToken'))),
+            'refreshToken' => $this->cache->get($this->cacheKey('refreshToken')),
         ];
 
         $result = $this->callApi('/tokens/refresh', $data, false);
@@ -180,8 +188,8 @@ class JibitClient
         }
 
         if (!empty($result['accessToken'])) {
-            $this->cache->set('accessToken', 'Bearer ' . $result['accessToken'], 24 * 60 * 60 - 60);
-            $this->cache->set('refreshToken', $result['refreshToken'], 48 * 60 * 60 - 60);
+            $this->cache->set($this->cacheKey('accessToken'), 'Bearer ' . $result['accessToken'], 24 * 60 * 60 - 60);
+            $this->cache->set($this->cacheKey('refreshToken'), $result['refreshToken'], 48 * 60 * 60 - 60);
 
             $this->setAccessToken('Bearer ' . $result['accessToken']);
             $this->setRefreshToken($result['refreshToken']);
@@ -277,8 +285,8 @@ class JibitClient
         }
 
         if (! empty($result['accessToken'])) {
-            $this->cache->set('accessToken', 'Bearer ' . $result['accessToken'], 24 * 60 * 60 - 60);
-            $this->cache->set('refreshToken', $result['refreshToken'], 48 * 60 * 60 - 60);
+            $this->cache->set($this->cacheKey('accessToken'), 'Bearer ' . $result['accessToken'], 24 * 60 * 60 - 60);
+            $this->cache->set($this->cacheKey('refreshToken'), $result['refreshToken'], 48 * 60 * 60 - 60);
 
             $this->setAccessToken('Bearer ' . $result['accessToken']);
             $this->setRefreshToken($result['refreshToken']);

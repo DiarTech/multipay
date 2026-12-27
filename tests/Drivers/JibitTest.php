@@ -412,4 +412,27 @@ class JibitTest extends DriverTestCase
     {
         return json_decode($this->server->requests()[1]['body'], true);
     }
+
+    public function testTwoMerchantsShareTheFolderOfTheTokensAndNotTheTokens(): void
+    {
+        $this->server->queue([
+            $this->stubResponse(['accessToken' => 'token-1', 'refreshToken' => 'refresh-1']),
+            $this->stubResponse(['purchaseId' => 1, 'pspSwitchingUrl' => 'https://jibit.test/1']),
+            $this->stubResponse(['accessToken' => 'token-2', 'refreshToken' => 'refresh-2']),
+            $this->stubResponse(['purchaseId' => 2, 'pspSwitchingUrl' => 'https://jibit.test/2']),
+            $this->stubResponse(['purchaseId' => 3, 'pspSwitchingUrl' => 'https://jibit.test/3']),
+        ]);
+
+        foreach (['merchant-1', 'merchant-2', 'merchant-1'] as $key) {
+            $this->driver(['apiKey' => $key], new Invoice()->amount(1000)->detail('mobile', '09120000000'))->purchase();
+        }
+
+        $requests = $this->server->requests();
+        $tokens = array_map(
+            static fn (int $index): string => array_change_key_case($requests[$index]['headers'])['authorization'],
+            [1, 3, 4]
+        );
+
+        $this->assertSame(['Bearer token-1', 'Bearer token-2', 'Bearer token-1'], $tokens);
+    }
 }
