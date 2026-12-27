@@ -121,6 +121,18 @@ class JibitClient
     }
 
     /**
+     * Get the transfers of all refunds of a purchase
+     *
+     * @throws PurchaseFailedException
+     */
+    public function getRefunds(string $purchaseId) : mixed
+    {
+        $this->generateToken();
+
+        return $this->callApi('/purchases/refunds/' . rawurlencode($purchaseId), [], true, 0, 'GET');
+    }
+
+    /**
      * Take a whole purchase back
      *
      * @throws PurchaseFailedException

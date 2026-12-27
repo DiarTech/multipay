@@ -88,7 +88,7 @@ class DriverFeaturesTest extends TestCase
             ]],
             'bajet' => ['bajet', [Feature::INQUIRY]],
             'behpardakht' => ['behpardakht', [Feature::INQUIRY, Feature::SETTLE, Feature::REFUND, Feature::REVERSE]],
-            'digipay' => ['digipay', [Feature::SETTLE, Feature::REFUND]],
+            'digipay' => ['digipay', [Feature::SETTLE, Feature::REFUND, Feature::INQUIRE_REFUND]],
             'irankish' => ['irankish', [Feature::INQUIRY, Feature::REVERSE]],
             'snapppay' => ['snapppay', [
                 Feature::INQUIRY,
@@ -115,7 +115,12 @@ class DriverFeaturesTest extends TestCase
                 Feature::UPDATE,
             ]],
             'fanavacard' => ['fanavacard', [Feature::REVERSE]],
-            'jibit' => ['jibit', [Feature::INQUIRY, Feature::REFUND, Feature::REVERSE]],
+            'jibit' => ['jibit', [
+                Feature::INQUIRY,
+                Feature::REFUND,
+                Feature::REVERSE,
+                Feature::INQUIRE_REFUND,
+            ]],
             'nextpay' => ['nextpay', [Feature::REVERSE]],
             'pasargad' => ['pasargad', [Feature::INQUIRY, Feature::SETTLE, Feature::REVERSE]],
             'payping' => ['payping', [Feature::INQUIRY, Feature::REVERSE]],

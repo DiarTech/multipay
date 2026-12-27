@@ -51,6 +51,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
   Neither are the codes that a repeated refund may get after the first one was made, like `refund_validation_failed`.
 - **Vandar, Jibit and IranDargah v2:** a refund whose answer has the state of a failed one was a success. It is an
   unclear refund now, with the id of the refund. So is a refund that Stripe, Paypal or Xendit made without a state.
+- **Digipay and Jibit:** the reference id of the receipt of a refund is the id of the refund itself. It was the tracking
+  code of the purchase, and for Jibit the id of the purchase.
 - An amount like `700000 * 1.1` is sent as the whole number it stands for, without the noise of a float.
 - **IranDargah, both versions:** "not found" (404) is no refusal of a payment any more: a proxy, or an address that has
   moved, answers with it too.
@@ -65,6 +67,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - A log that writes the previous exceptions too may hold the url and a part of the answer of the gateway.
 
 ### Added
+- `inquireRefund()`, the feature `Feature::INQUIRE_REFUND`: the state of one refund at Digipay and Jibit, as a
+  `RefundStatus`, which has a `FAILED` case for it.
 - Two contracts that tell the failures apart, for every step: `GatewayRefusal`, when the gateway clearly said no, and
   `UnclearAnswer`, when nobody knows. Their exceptions are `PurchaseRefusedException`, `PaymentRefusedException` and
   `RefundRefusedException`, and `UnclearPurchaseException`, `UnclearPaymentException` and `UnclearRefundException`. Only

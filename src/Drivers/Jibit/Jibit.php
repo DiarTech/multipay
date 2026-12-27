@@ -6,6 +6,7 @@ use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\RefundInquirable;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
@@ -15,6 +16,7 @@ use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
+use Shetabit\Multipay\RefundInquiry;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 use Shetabit\Multipay\Traits\SortsAnswers;
@@ -24,7 +26,7 @@ use Shetabit\Multipay\Traits\SortsAnswers;
  *
  * @see https://napi.jibit.ir/ppg/v3/static/docs/index.html
  */
-class Jibit extends Driver implements Inquirable, Refundable, Reversible
+class Jibit extends Driver implements Inquirable, Refundable, Reversible, RefundInquirable
 {
     use HasIranCurrency;
     use SortsAnswers;
@@ -50,6 +52,28 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
         'transfers.0.amount.not_enough_for_normal',
         'transfers.0.amount.exceeded_maximum_for_normal',
     ];
+
+    /**
+     * The states of a refund that is on its way.
+     */
+    private const array PENDING_REFUNDS = [
+        'INITIALIZED',
+        'IN_PROGRESS',
+        'CORE_SUBMITTED',
+        'DESTINATION_IDENTIFIED',
+        'FEE_COMPUTED',
+        'ON_HOLD',
+        'ON_HOLD_BALANCES_NOT_ENOUGH',
+        'ON_HOLD_WAIT_FOR_MANUAL_SUBMISSION',
+        'ON_HOLD_WAIT_FOR_VERIFY',
+        'RETRYING',
+    ];
+
+    /**
+     * The states of a refund that did not arrive. None of them is told as a final one: the gateway can send a failed refund
+     * again, and its document does not say what becomes of a cancelled one.
+     */
+    private const array FAILED_REFUNDS = ['FAILED', 'MANUALLY_FAILED', 'CANCELLING', 'CANCELLED'];
 
     /**
      * What tells that a reversal was not accepted. `purchase.refunded` and `purchase.invalid_state` are not among them: the
@@ -262,15 +286,57 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
             );
         }
 
+        // `refundId` is the id of the purchase, the same for every refund of it
+        $refundId = (string) ($this->isId($result['transferId'] ?? null) ? $result['transferId'] : $result['refundId']);
         // the refund is a transfer, and its state is mostly not in this answer
         $status = $this->refundStatusOf(
             $result['state'] ?? null,
-            (string) $result['refundId'],
+            $refundId,
             ['TRANSFERRED'],
-            ['FAILED', 'MANUALLY_FAILED', 'CANCELLING', 'CANCELLED']
+            self::FAILED_REFUNDS
         );
 
-        return new Receipt('jibit', (string) $result['refundId'])->detail($result)->withRefundStatus($status);
+        return new Receipt('jibit', $refundId)->detail($result)->withRefundStatus($status);
+    }
+
+    /**
+     * Ask the gateway for the state of one refund of the payment.
+     *
+     * The gateway lists all refunds of a purchase, and the id of the refund, the `transferId` of its answer, tells which
+     * one is meant. The id of the purchase does that only while the payment has a single refund.
+     *
+     * A failed or a cancelled refund is an unclear one, with its state as the gateway code: it may be sent again.
+     *
+     * @throws InvalidRefundException
+     */
+    public function inquireRefund(string|int|null $refundId = null): RefundInquiry
+    {
+        $purchaseId = $this->requireTransactionId(InvalidRefundException::class);
+
+        if (!$this->isId($refundId)) {
+            throw new InvalidRefundException('The inquiry of a refund needs the id of the refund.');
+        }
+
+        $refundId = (string) $refundId;
+        $result = $this->attempt(
+            fn (): mixed => $this->jibit->getRefunds($purchaseId),
+            InvalidRefundException::class
+        );
+
+        if (!is_array($result['transfers'] ?? null)) {
+            throw $this->failureOf(InvalidRefundException::class, $result, 'استرداد در درگاه یافت نشد.', []);
+        }
+
+        $transfer = $this->transferOf($result['transfers'], $refundId, $purchaseId);
+        $state = $transfer['state'] ?? null;
+
+        if (!in_array($state, ['TRANSFERRED', ...self::PENDING_REFUNDS, ...self::FAILED_REFUNDS], true)) {
+            throw $this->unclearRefund($refundId);
+        }
+
+        $status = $this->refundStatusOf($state, $refundId, ['TRANSFERRED'], self::FAILED_REFUNDS);
+
+        return new RefundInquiry('jibit', $refundId, $status)->detail($transfer);
     }
 
     /**
@@ -385,6 +451,26 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
             fee: $purchase['fee'] ?? null,
             paidAt: $purchase['verifiedAt'] ?? null,
         );
+    }
+
+    /**
+     * The one transfer with the given id, or the only one when the id is the one of the purchase.
+     */
+    private function transferOf(array $transfers, string $refundId, string $purchaseId): array
+    {
+        $found = array_values(array_filter(
+            $transfers,
+            static function (mixed $transfer) use ($refundId, $purchaseId): bool {
+                // the document writes it in both ways
+                $id = is_array($transfer) ? $transfer['transferID'] ?? $transfer['transferId'] ?? null : null;
+                $purchase = is_array($transfer) ? $transfer['refundId'] ?? $purchaseId : null;
+
+                return is_scalar($purchase) && (string) $purchase === $purchaseId
+                    && ($refundId === $purchaseId || is_scalar($id) && (string) $id === $refundId);
+            }
+        ));
+
+        return count($found) === 1 ? $found[0] : [];
     }
 
     /**

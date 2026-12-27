@@ -11,6 +11,7 @@ use Shetabit\Multipay\Contracts\GatewayRefusal;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\RefundInquirable;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Contracts\UnclearAnswer;
@@ -360,6 +361,27 @@ class Payment
         assert(is_a($driver, Refundable::class, true));
 
         return $driver::supportsPartialRefunds();
+    }
+
+    /**
+     * Ask the gateway for the state of one refund, without changing it.
+     *
+     * @param string|int|null $refundId the reference id of the receipt of the refund; null for the one in the details of
+     *                                  the invoice, where the driver takes it from there
+     *
+     * @throws FeatureNotSupportedException
+     * @throws InvalidRefundException
+     */
+    public function inquireRefund(string|int|null $refundId = null): RefundInquiry
+    {
+        $driver = $this->driverSupporting(Feature::INQUIRE_REFUND);
+        assert($driver instanceof RefundInquirable);
+
+        return $this->step(
+            static fn (): RefundInquiry => $driver->inquireRefund($refundId),
+            InvalidRefundException::class,
+            UnclearRefundException::class
+        );
     }
 
     /**

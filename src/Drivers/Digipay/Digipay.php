@@ -12,6 +12,7 @@ use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\RefundInquirable;
 use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
@@ -19,6 +20,7 @@ use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
+use Shetabit\Multipay\RefundInquiry;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
 use Shetabit\Multipay\Traits\SortsAnswers;
@@ -28,7 +30,7 @@ use Shetabit\Multipay\Traits\SortsAnswers;
  *
  * @see https://www.mydigipay.com/developers/docs/upg/
  */
-class Digipay extends Driver implements Settleable, Refundable
+class Digipay extends Driver implements Settleable, Refundable, RefundInquirable
 {
     use HasIranCurrency;
     use SortsAnswers;
@@ -49,6 +51,12 @@ class Digipay extends Driver implements Settleable, Refundable
      * The results of a refund that is not done. 6024 is not one of them: there is another refund with the same id.
      */
     private const array REFUND_REFUSALS = [1054, 1121, 6312, 6313, 9035, 9036, 10205];
+
+    /**
+     * The causes of a failed refund that the document explains. After any other one the support of the gateway tells what
+     * to do next.
+     */
+    private const array REFUND_FAILURES = [1054, 1121, 6312, 6313, 9022, 9035, 9036, 10205];
 
     /**
      * The results of a gateway that has no connection, or that does not know either.
@@ -446,8 +454,62 @@ class Digipay extends Driver implements Settleable, Refundable
             'saleTrackingCode' => $saleTrackingCode,
         ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class, $this->refundType());
 
+        $refundId = $this->isId($answer['trackingCode'] ?? null) ? $answer['trackingCode'] : $key;
+
         // the answer only tells that the request was recorded
-        return new Receipt('digipay', $saleTrackingCode)->detail($answer)->withRefundStatus(RefundStatus::PENDING);
+        return new Receipt('digipay', (string) $refundId)->detail($answer)->withRefundStatus(RefundStatus::PENDING);
+    }
+
+    /**
+     * Ask the gateway for the state of a refund request, by its tracking code or by its own id, the `refundKey` detail.
+     *
+     * The type has to be the one of the refund request: the `refundType` detail, or the one of the ticket. When the
+     * gateway does not find the refund (1121), ask for it again with the same `refundKey`, which can not pay twice.
+     *
+     * A reversed purchase has no refund to look up.
+     *
+     * @throws InvalidRefundException
+     */
+    public function inquireRefund(string|int|null $refundId = null): RefundInquiry
+    {
+        $refundId ??= $this->invoice->getDetail('refundKey');
+
+        if (!$this->isId($refundId)) {
+            throw new InvalidRefundException('The inquiry of a refund needs its id, or the "refundKey" detail.');
+        }
+
+        $refundId = (string) $refundId;
+
+        if (in_array($refundId, [
+            (string) $this->invoice->getReferenceId(),
+            $this->textOf($this->invoice->getDetail('purchaseProviderId')),
+        ], true)) {
+            throw new InvalidRefundException('The inquiry of a refund needs the id of the refund, not of the purchase.');
+        }
+
+        $answer = $this->call(
+            self::REFUNDS_REQUEST.'/'.rawurlencode($refundId),
+            [],
+            'خطا در هنگام استعلام مرجوعی تراکنش رخ داده است.',
+            InvalidRefundException::class,
+            $this->refundType(),
+            'GET'
+        );
+        $ids = [$this->textOf($answer['providerId'] ?? null), $this->textOf($answer['trackingCode'] ?? null)];
+        $cause = $this->textOf($answer['resultCode'] ?? null);
+
+        $status = in_array($refundId, $ids, true) ? match ($this->textOf($answer['status'] ?? null)) {
+            '0' => RefundStatus::DONE,
+            '1' => in_array($cause, array_map(strval(...), self::REFUND_FAILURES), true) ? RefundStatus::FAILED : null,
+            '2' => RefundStatus::PENDING,
+            default => null,
+        } : null;
+
+        if ($status === null) {
+            throw $this->unclearRefund($refundId)->withGatewayCode($cause === '' ? null : $cause);
+        }
+
+        return new RefundInquiry('digipay', $refundId, $status)->detail($answer);
     }
 
     /**
@@ -521,13 +583,14 @@ class Digipay extends Driver implements Settleable, Refundable
         array $data,
         string $failureMessage,
         string $exception = InvalidPaymentException::class,
-        int|string|null $type = null
+        int|string|null $type = null,
+        string $method = 'POST'
     ): array {
         $type ??= $this->ticketType($exception);
 
         try {
-            $response = $this->client->request('POST', $this->settings->apiPaymentUrl.$path, [
-                RequestOptions::JSON => $data,
+            $response = $this->client->request($method, $this->settings->apiPaymentUrl.$path, [
+                ...($method === 'GET' ? [] : [RequestOptions::JSON => $data]),
                 RequestOptions::QUERY => ['type' => $type],
                 RequestOptions::HEADERS => [
                     'Content-Type' => 'application/json;charset=UTF-8',
@@ -552,7 +615,8 @@ class Digipay extends Driver implements Settleable, Refundable
                 $exception,
                 $message,
                 $this->resultOf($body),
-                $exception === InvalidRefundException::class ? self::REFUND_REFUSALS : [],
+                // a failed inquiry tells nothing about the refund
+                $exception === InvalidRefundException::class && $method !== 'GET' ? self::REFUND_REFUSALS : [],
                 self::UNCLEAR_RESULTS,
                 $response->getStatusCode()
             );
@@ -587,6 +651,14 @@ class Digipay extends Driver implements Settleable, Refundable
         $result = $body['result']['status'] ?? null;
 
         return is_int($result) || is_string($result) ? $result : null;
+    }
+
+    /**
+     * An id or a number of an answer as a text, which is empty for anything else.
+     */
+    private function textOf(mixed $value): string
+    {
+        return is_int($value) || is_string($value) ? (string) $value : '';
     }
 
     /**

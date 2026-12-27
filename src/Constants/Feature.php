@@ -7,6 +7,7 @@ use Shetabit\Multipay\Contracts\DriverInterface;
 use Shetabit\Multipay\Contracts\EligibilityCheckable;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\RefundInquirable;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Contracts\Updatable;
@@ -26,6 +27,7 @@ enum Feature: string
     case REFUND = 'refund';
     case REVERSE = 'reverse';
     case UPDATE = 'update';
+    case INQUIRE_REFUND = 'inquireRefund';
 
     /**
      * The contract a driver implements to support the feature.
@@ -42,6 +44,7 @@ enum Feature: string
             self::REFUND => Refundable::class,
             self::REVERSE => Reversible::class,
             self::UPDATE => Updatable::class,
+            self::INQUIRE_REFUND => RefundInquirable::class,
         };
     }
 

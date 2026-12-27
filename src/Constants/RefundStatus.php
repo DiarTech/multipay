@@ -16,4 +16,10 @@ enum RefundStatus: string
      * The gateway told that the refund is finished.
      */
     case DONE = 'done';
+
+    /**
+     * The refund failed for good, so its money can be given back with a new one. Only the inquiry of a refund tells it:
+     * refund() throws an exception instead.
+     */
+    case FAILED = 'failed';
 }

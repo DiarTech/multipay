@@ -563,7 +563,7 @@ class DigipayTest extends DriverTestCase
 
         $receipt = $driver->refund(2000);
 
-        $this->assertSame('tracking-1', $receipt->getReferenceId());
+        $this->assertSame('refund-1', $receipt->getReferenceId());
         $this->assertSame('refund-1', $receipt->getDetail('refundTrackingCode'));
 
         $this->assertRequestedUrl($this->settings()['apiPaymentUrl'].'/digipay/api/refunds?type=11', 1);

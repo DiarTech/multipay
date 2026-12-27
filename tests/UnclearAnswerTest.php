@@ -318,6 +318,7 @@ final class UnclearAnswerTest extends TestCase
             Feature::REFUND => $payment->refund(),
             Feature::REVERSE => $payment->reverse(),
             Feature::UPDATE => $payment->update(),
+            Feature::INQUIRE_REFUND => $payment->inquireRefund('refund-1'),
         };
     }
 

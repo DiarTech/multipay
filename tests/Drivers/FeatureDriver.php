@@ -4,11 +4,13 @@ namespace Shetabit\Multipay\Tests\Drivers;
 
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Cancelable;
 use Shetabit\Multipay\Contracts\EligibilityCheckable;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
+use Shetabit\Multipay\Contracts\RefundInquirable;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Contracts\Settleable;
 use Shetabit\Multipay\Contracts\Updatable;
@@ -17,6 +19,7 @@ use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
+use Shetabit\Multipay\RefundInquiry;
 
 /**
  * A driver that offers every optional feature. Each feature answers with the
@@ -29,7 +32,8 @@ class FeatureDriver extends Driver implements
     Cancelable,
     Refundable,
     Reversible,
-    Updatable
+    Updatable,
+    RefundInquirable
 {
     public const DRIVER_NAME = 'feature';
     public const TRANSACTION_ID = 'feature-transaction';
@@ -96,6 +100,12 @@ class FeatureDriver extends Driver implements
     public static function reversalMinutes() : int|null
     {
         return 30;
+    }
+
+    public function inquireRefund(string|int|null $refundId = null) : RefundInquiry
+    {
+        return new RefundInquiry(static::DRIVER_NAME, (string) $refundId, RefundStatus::DONE)
+            ->detail($this->answer('inquireRefund'));
     }
 
     public function update() : ReceiptInterface

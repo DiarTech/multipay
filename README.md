@@ -505,6 +505,7 @@ same name.
 | `Feature::REFUND` | `refund(int\|float\|null $amount = null): ReceiptInterface` | `Refundable` | Gives the given amount of a payment back to the payer, or its whole amount when none is given. A gateway that can only give the whole amount back refuses any other amount: `supportsPartialRefunds()` tells whether the driver can give a part back. | asanpardakht, behpardakht, cryptomus, digipay, irandargahv2, jibit, paypal, shepa, skrill, snapppay, stripe, torobpay, vandar, xendit, zarinpal, zibal |
 | `Feature::REVERSE` | `reverse(): ReceiptInterface` | `Reversible` | Takes the whole payment back shortly after it was made, before its money moves. `reversalMinutes()` tells for how long, or null when the document of the gateway does not. | asanpardakht, behpardakht, fanavacard, irankish, jibit, nextpay, pasargad, payping, pna, saman, sep, sepehr, zarinpal |
 | `Feature::UPDATE` | `update(): ReceiptInterface` | `Updatable` | Sends the changed order of a settled payment to the gateway, for example after the payer returned an item. | snapppay, torobpay |
+| `Feature::INQUIRE_REFUND` | `inquireRefund(string\|int\|null $refundId = null): RefundInquiry` | `RefundInquirable` | Asks the gateway for the state of one refund, without changing it. | digipay, jibit |
 
 ##### Check a feature before you use it
 
@@ -593,6 +594,35 @@ and skrill a failed refund is a `RefundRefusedException`, unless the gateway giv
 | cryptomus, digipay (a refund request), vandar | always `PENDING` |
 | asanpardakht, digipay (a reversed purchase), snapppay, torobpay, zarinpal | null: the refund is a reversal or a cancellation of the payment |
 | behpardakht, shepa | null: their documents do not tell |
+
+Where the driver supports `Feature::INQUIRE_REFUND`, ask for a `PENDING` refund, or for an unclear one, until it is
+finished. Store the reference id of the receipt of the refund, and give it to `inquireRefund()`:
+
+```php
+use Shetabit\Multipay\Constants\RefundStatus;
+use Shetabit\Multipay\Contracts\UnclearAnswer;
+use Shetabit\Multipay\Exceptions\InvalidRefundException;
+
+try {
+    $status = $payment->transactionId($transactionId)->inquireRefund($refundId)->getStatus();
+
+    // RefundStatus::DONE:    the payer has the money
+    // RefundStatus::PENDING: ask again later
+    // RefundStatus::FAILED:  it failed for good, a new refund is safe
+} catch (UnclearAnswer $exception) {
+    // nobody knows: ask again later, or look at the panel of the gateway
+} catch (InvalidRefundException $exception) {
+    // the inquiry failed, which tells nothing about the refund
+}
+```
+
+- **digipay** takes the tracking code of the refund or its `refundKey`, which you know without an answer too, and gives
+  all three states. Give it the `type` and `refundType` details of the refund. A failed refund is only `FAILED` for a
+  cause the document explains, the `resultCode` of the answer, and an unclear one for any other. A new refund needs a new
+  `refundKey`. When the gateway does not know the refund, with 1121 as `getGatewayCode()`, repeat the refund with the
+  same `refundKey`: that can not pay twice.
+- **jibit** needs the transaction id of the payment and the id of the refund, and gives `DONE` or `PENDING`. A failed or
+  a cancelled refund is an unclear one, with its state as `getGatewayCode()`: the gateway can send it again.
 
 `inquiry()` returns an `Inquiry`. Its `getStatus()` gives a case of the `Shetabit\Multipay\Constants\PaymentStatus`
 enum, the same for every driver: `PENDING`, `PAID`, `VERIFIED`, `SETTLED`, `CANCELED`, `REFUNDED`, `FAILED` or
