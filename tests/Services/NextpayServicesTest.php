@@ -3,6 +3,7 @@
 namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Invoice;
 
 class NextpayServicesTest extends ServiceTestCase
 {
@@ -82,5 +83,18 @@ class NextpayServicesTest extends ServiceTestCase
             // the code of a verification says nothing about a reversal
             'the code of a success' => [0, self::PLAIN],
         ];
+    }
+
+    public function testVerifySendsTheOrderIdOfThePurchaseAndNotTheOneOfTheBrowser(): void
+    {
+        $answers = [$this->answer(['code' => -1, 'trans_id' => 'trans-1']), $this->answer(['code' => 0])];
+        $payment = $this->paymentWith('nextpay', $answers, [], ['order_id' => 'another', 'trans_id' => 'trans-1']);
+
+        $payment->purchase(new Invoice()->uuid('1234')->amount(1000));
+        $payment->verify();
+
+        parse_str((string) $this->sent[1]['request']->getBody(), $form);
+
+        $this->assertSame('1234', $form['order_id']);
     }
 }

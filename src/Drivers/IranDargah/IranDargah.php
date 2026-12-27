@@ -81,6 +81,9 @@ class IranDargah extends Driver
      */
     public function purchase(): string|int|null
     {
+        // verify() sends it again, instead of the one the browser of the payer brings
+        $this->invoice->detail('purchaseOrderId', $this->invoice->getUuid());
+
         $data = [
             'merchantID' => $this->settings->merchantId,
             'amount' => $this->getInvoiceAmount(),
@@ -145,7 +148,7 @@ class IranDargah extends Driver
             'merchantID' => $this->settings->merchantId,
             'authority' => $this->invoice->getTransactionId() ?? $this->getRequest()->input('authority'),
             'amount' => $this->getInvoiceAmount(),
-            'orderId' => $this->getRequest()->input('orderId'),
+            'orderId' => $this->invoice->getDetail('purchaseOrderId') ?? $this->getRequest()->input('orderId'),
         ];
 
         $body = $this->fields($this->ask(

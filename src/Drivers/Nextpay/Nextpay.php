@@ -84,9 +84,13 @@ class Nextpay extends Driver implements Reversible
      */
     public function purchase(): string|int|null
     {
+        $orderId = (string) $this->numericUuid();
+        // verify() sends it again, instead of the one the browser of the payer brings
+        $this->invoice->detail('purchaseOrderId', $orderId);
+
         $data = [
             'api_key' => $this->settings->merchantId,
-            'order_id' => (string) $this->numericUuid(),
+            'order_id' => $orderId,
             'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
             'callback_uri' => $this->settings->callbackUrl,
         ];
@@ -161,7 +165,7 @@ class Nextpay extends Driver implements Reversible
 
         $data = [
             'api_key' => $this->settings->merchantId,
-            'order_id' => $this->getRequest()->input('order_id'),
+            'order_id' => $this->invoice->getDetail('purchaseOrderId') ?? $this->getRequest()->input('order_id'),
             'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
             'trans_id' => $transactionId,
         ];

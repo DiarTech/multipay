@@ -10,6 +10,7 @@ use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Payment;
 
 class IranDargahServicesTest extends ServiceTestCase
@@ -324,5 +325,18 @@ class IranDargahServicesTest extends ServiceTestCase
 
         $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
         $this->assertNull($exception->getReceipt());
+    }
+
+    public function testVerifySendsTheOrderIdOfThePurchaseAndNotTheOneOfTheBrowser(): void
+    {
+        $payment = $this->paymentWith('irandargah', [
+            $this->answer(['status' => 200, 'authority' => 'authority-1']),
+            $this->answer(['status' => 100, 'refId' => 'ref-1']),
+        ], [], ['code' => '100', 'orderId' => 'another']);
+
+        $payment->purchase(new Invoice()->uuid('order-1')->amount(1000));
+        $payment->verify();
+
+        $this->assertSame('order-1', $this->sentJson(1)['orderId']);
     }
 }

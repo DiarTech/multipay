@@ -57,6 +57,9 @@ class Digify extends Driver
         $discountAmount = (int) $this->invoice->getDetail('discountAmount');
         $amount = $this->normalizerAmount($this->invoice->getAmount());
 
+        // verify() sends it again, instead of the one the browser of the payer brings
+        $this->invoice->detail('purchaseOrderId', $this->invoice->getUuid());
+
         $payload = [
             'merchant_unique_id' => $this->invoice->getUuid(),
             'merchant_order_id' => $this->invoice->getUuid(),
@@ -112,7 +115,8 @@ class Digify extends Driver
 
         [$status, $body] = $this->post(
             '/orders/api/v1/manager/'.rawurlencode((string) $orderUuid).'/verify/',
-            ['merchant_unique_id' => $this->getRequest()->input('merchant_order_id')]
+            ['merchant_unique_id' => $this->invoice->getDetail('purchaseOrderId')
+                ?? $this->getRequest()->input('merchant_order_id')]
         );
 
         if ($status !== 200) {
