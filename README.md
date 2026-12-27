@@ -582,9 +582,10 @@ if ($payment->supportsPartialRefunds()) {
 A refund without an exception is one the gateway accepted, and not always one that is finished. `getRefundStatus()` of
 its receipt gives a case of the `Shetabit\Multipay\Constants\RefundStatus` enum: `DONE` when the gateway told that the
 refund is finished, `PENDING` when it only took it, or null when it does not tell. A `PENDING` refund can still fail, so
-look it up at the gateway before you call it paid back, and never ask for a second one meanwhile. When the gateway made
-the refund and calls it failed at once, `refund()` throws an `UnclearRefundException` whose `getRefundId()` is the id of
-the refund, since some gateways send a failed one again.
+look it up at the gateway before you call it paid back, and never ask for a second one meanwhile. When vandar, jibit or
+irandargahv2 made the refund and calls it failed at once, `refund()` throws an `UnclearRefundException` whose
+`getRefundId()` is the id of the refund, since these gateways can send a failed one again. For stripe, paypal, xendit
+and skrill a failed refund is a `RefundRefusedException`, unless the gateway gives no clear reason.
 
 | Driver | `getRefundStatus()` of a refund |
 |---|---|

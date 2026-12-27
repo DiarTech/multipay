@@ -308,6 +308,13 @@ class Xendit extends Driver implements Inquirable, Refundable
             'json' => $data,
         ], InvalidRefundException::class));
 
+        if (!isset($refund['error_code'])
+            && $this->isId($refund['refund_id'] ?? null)
+            && !in_array($refund['status'] ?? null, ['SUCCEEDED', 'PENDING', 'FAILED'], true)
+        ) {
+            throw $this->unclearRefund($refund['refund_id']);
+        }
+
         if (!in_array($refund['status'] ?? null, ['SUCCEEDED', 'PENDING'], true)) {
             throw $this->failure(
                 InvalidRefundException::class,

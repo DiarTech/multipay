@@ -72,7 +72,7 @@ class RefundStatusTest extends ServiceTestCase
         $rows = [
             ['vandar', 'PENDING', $pending], ['vandar', 'INIT', $pending], ['vandar', null, $pending],
             ['jibit', null, $pending], ['jibit', 'IN_PROGRESS', $pending], ['jibit', 'TRANSFERRED', $done],
-            ['irandargahv2', null, $done], ['irandargahv2', 'completed', $done], ['irandargahv2', 'processed', $done],
+            ['irandargahv2', null, $pending], ['irandargahv2', 'completed', $done], ['irandargahv2', 'processed', $done],
             ['irandargahv2', 'processing', $pending], ['irandargahv2', 'what', $pending],
             ['irandargahv2', ['what'], $pending],
             ['digipay', 0, $pending], ['zibal', false, $pending], ['zibal', true, $done],
@@ -99,8 +99,31 @@ class RefundStatusTest extends ServiceTestCase
         return [
             ['vandar', 'FAILED'], ['vandar', 'REJECTED'], ['vandar', 'CANCELED'],
             ['jibit', 'FAILED'], ['jibit', 'MANUALLY_FAILED'], ['jibit', 'CANCELLED'],
+            ['jibit', 'CANCELLING'],
             ['irandargahv2', 'failed'], ['irandargahv2', 'rejected'],
         ];
+    }
+
+    public function testIranDargahMayTellTheStateBesideTheRefund(): void
+    {
+        $payment = $this->paymentWith('irandargahv2', [
+            $this->answer(['success' => true, 'data' => ['refund' => ['refund_id' => 7]]]),
+            $this->answer(['success' => true, 'data' => ['refund' => ['refund_id' => 7], 'status' => 'failed']]),
+        ])->amount(1000)->transactionId('15')->detail('refundKey', 'refund-1');
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->refund());
+    }
+
+    public function testARefundWithoutAKnownStateIsUnclearAndKeepsItsId(): void
+    {
+        foreach (['stripe' => 're_1', 'paypal' => 'refund-1', 'xendit' => 'rfd-1'] as $driver => $id) {
+            foreach ([null, 'what'] as $state) {
+                $payment = $this->payment($driver, $state);
+                $exception = $this->assertFails(self::UNCLEAR, static fn () => $payment->refund());
+
+                $this->assertSame($id, $exception->getRefundId());
+            }
+        }
     }
 
     public function testASkrillRefundTellsItToo(): void

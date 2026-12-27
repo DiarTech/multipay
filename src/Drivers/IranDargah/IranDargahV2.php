@@ -280,9 +280,8 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
         }
 
         $sent = $this->dataOf($body, 'refund');
-        // the SDK of the company takes a success for a finished refund
         $status = $this->refundStatusOf(
-            $sent['status'] ?? 'PROCESSED',
+            $sent['status'] ?? $body['data']['status'] ?? null,
             (int) $refundId,
             ['PROCESSED', 'COMPLETED'],
             ['FAILED', 'REJECTED', 'CANCELED', 'CANCELLED']

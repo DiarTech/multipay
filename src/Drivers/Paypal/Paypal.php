@@ -260,8 +260,16 @@ class Paypal extends Driver implements Inquirable, Refundable
         $refund = $this->fields($response);
         $status = $refund['status'] ?? null;
 
-        if (!in_array($response->getStatusCode(), [200, 201], true)
-            || !in_array($status, [self::COMPLETED, self::PENDING], true)
+        $isAccepted = in_array($response->getStatusCode(), [200, 201], true);
+
+        if ($isAccepted
+            && $this->isId($refund['id'] ?? null)
+            && !in_array($status, [self::COMPLETED, self::PENDING, 'CANCELLED', 'FAILED'], true)
+        ) {
+            throw $this->unclearRefund($refund['id']);
+        }
+
+        if (!$isAccepted || !in_array($status, [self::COMPLETED, self::PENDING], true)
         ) {
             throw $this->failure(
                 InvalidRefundException::class,

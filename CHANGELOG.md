@@ -50,7 +50,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - **Vandar:** a refund answered with 400, 401 or 403 is no refusal: a proxy can answer so after the refund was made.
   Neither are the codes that a repeated refund may get after the first one was made, like `refund_validation_failed`.
 - **Vandar, Jibit and IranDargah v2:** a refund whose answer has the state of a failed one was a success. It is an
-  unclear refund now, with the id of the refund.
+  unclear refund now, with the id of the refund. So is a refund that Stripe, Paypal or Xendit made without a state.
+- An amount like `700000 * 1.1` is sent as the whole number it stands for, without the noise of a float.
 - **IranDargah, both versions:** "not found" (404) is no refusal of a payment any more: a proxy, or an address that has
   moved, answers with it too.
 - **Nextpay, IranDargah and Digify:** the purchase keeps the order number it sent as the `purchaseOrderId` detail. Store

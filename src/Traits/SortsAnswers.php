@@ -68,6 +68,15 @@ trait SortsAnswers
     }
 
     /**
+     * The exception for a refund the gateway made, whose answer has no state the document knows.
+     */
+    protected function unclearRefund(string|int $refundId): UnclearRefundException
+    {
+        return new UnclearRefundException('The gateway made the refund, and gave no clear state of it.')
+            ->withRefundId($refundId);
+    }
+
+    /**
      * How far a refund is that the gateway made, by the state it answered. Any other state is not finished.
      *
      * A state that says the refund failed is no refusal: the gateway has it, and may send it again.

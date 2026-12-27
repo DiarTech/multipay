@@ -184,6 +184,13 @@ class Stripe extends Driver implements Inquirable, Refundable
         $error = is_array($refund['error'] ?? null) ? $refund['error'] : [];
         $status = $refund['status'] ?? null;
 
+        if ($error === []
+            && $this->isId($refund['id'] ?? null)
+            && !in_array($status, ['succeeded', 'pending', 'requires_action', 'failed', 'canceled'], true)
+        ) {
+            throw $this->unclearRefund($refund['id']);
+        }
+
         if ($error !== [] || !in_array($status, ['succeeded', 'pending', 'requires_action'], true)) {
             throw $this->failure(
                 InvalidRefundException::class,
