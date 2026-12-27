@@ -464,9 +464,11 @@ class Digipay extends Driver implements Settleable, Refundable, RefundInquirable
      * Ask the gateway for the state of a refund request, by its tracking code or by its own id, the `refundKey` detail.
      *
      * The type has to be the one of the refund request: the `refundType` detail, or the one of the ticket. When the
-     * gateway does not find the refund (1121), ask for it again with the same `refundKey`, which can not pay twice.
+     * gateway does not find the refund request (1121), send the same one again: the same `refundKey`, amount and type can
+     * not pay twice.
      *
-     * A reversed purchase has no refund to look up.
+     * A reversed purchase, which refund() makes without an amount, has no refund to look up: it gets 1121 too, and that
+     * does not tell whether the purchase was reversed.
      *
      * @throws InvalidRefundException
      */
@@ -496,14 +498,20 @@ class Digipay extends Driver implements Settleable, Refundable, RefundInquirable
             'GET'
         );
         $ids = [$this->textOf($answer['providerId'] ?? null), $this->textOf($answer['trackingCode'] ?? null)];
-        $cause = $this->textOf($answer['resultCode'] ?? null);
 
-        $status = in_array($refundId, $ids, true) ? match ($this->textOf($answer['status'] ?? null)) {
-            '0' => RefundStatus::DONE,
+        if (!in_array($refundId, $ids, true)) {
+            throw $this->unclearRefund($refundId, 'The gateway answered with another refund.');
+        }
+
+        // 0 is no cause
+        $cause = ltrim($this->textOf($answer['resultCode'] ?? null), '0');
+        $status = match ($this->textOf($answer['status'] ?? null)) {
+            // a finished refund has no cause of a failure
+            '0' => $cause === '' ? RefundStatus::DONE : null,
             '1' => in_array($cause, array_map(strval(...), self::REFUND_FAILURES), true) ? RefundStatus::FAILED : null,
             '2' => RefundStatus::PENDING,
             default => null,
-        } : null;
+        };
 
         if ($status === null) {
             throw $this->unclearRefund($refundId)->withGatewayCode($cause === '' ? null : $cause);

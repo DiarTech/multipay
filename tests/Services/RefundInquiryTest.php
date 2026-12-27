@@ -117,11 +117,12 @@ class RefundInquiryTest extends ServiceTestCase
             // the support of the gateway tells what to do next
             'failed for another cause' => [['status' => 1, 'resultCode' => 77777], '77777'],
             'failed without a cause' => [['status' => 1, 'resultCode' => null], null],
-            'another state' => [['status' => 3], '0'],
-            'no state' => [['status' => null], '0'],
-            'false is not zero' => [['status' => false], '0'],
-            'another refund' => [['providerId' => 'refund-2', 'trackingCode' => '9'], '0'],
-            'no ids' => [['providerId' => null, 'trackingCode' => null], '0'],
+            'done with the cause of a failure' => [['status' => 0, 'resultCode' => 6313], '6313'],
+            'another state' => [['status' => 3], null],
+            'no state' => [['status' => null], null],
+            'false is not zero' => [['status' => false], null],
+            'another refund' => [['providerId' => 'refund-2', 'trackingCode' => '9'], null],
+            'no ids' => [['providerId' => null, 'trackingCode' => null], null],
         ];
     }
 
@@ -222,17 +223,20 @@ class RefundInquiryTest extends ServiceTestCase
         $this->assertSame('REFUND-155-1', $receipt->getReferenceId());
     }
 
-    public function testTheIdOfThePurchaseFindsTheOnlyRefundOfJibit(): void
+    public function testTheIdOfThePurchaseTellsNoRefundOfJibit(): void
     {
-        $one = ['transferId' => 'transfer-1', 'state' => 'TRANSFERRED'];
+        // the refund in the list may be another one than the one that was meant
+        $payment = $this->jibit($this->transfers(['transferID' => 'transfer-1', 'state' => 'TRANSFERRED']));
 
-        $this->assertSame(
-            RefundStatus::DONE,
-            $this->jibit($this->transfers($one))->inquireRefund(155)->getStatus()
-        );
+        $this->assertFails(self::PLAIN, static fn () => $payment->inquireRefund(155));
+        $this->assertSame([], $this->sent);
+    }
 
-        $payment = $this->jibit($this->transfers($one, ['transferId' => 'transfer-2'] + $one));
-        $this->assertFails(self::UNCLEAR, static fn () => $payment->inquireRefund('155'));
+    public function testJibitWritesTheIdInTwoWays(): void
+    {
+        $payment = $this->jibit($this->transfers(['transferId' => 'transfer-1', 'state' => 'TRANSFERRED']));
+
+        $this->assertSame(RefundStatus::DONE, $payment->inquireRefund('transfer-1')->getStatus());
     }
 
     #[DataProvider('unclearTransfersOfJibit')]
@@ -254,8 +258,15 @@ class RefundInquiryTest extends ServiceTestCase
             'of another purchase' => [['refundId' => 156] + $done],
             'twice' => [$done, $done],
             'without a state' => [['transferID' => 'transfer-1']],
-            'an unknown state' => [['state' => 'SOMETHING'] + $done],
         ];
+    }
+
+    public function testAnUnknownStateOfJibitIsTheGatewayCode(): void
+    {
+        $payment = $this->jibit($this->transfers(['transferID' => 'transfer-1', 'state' => 'SOMETHING']));
+        $exception = $this->assertFails(self::UNCLEAR, static fn () => $payment->inquireRefund('transfer-1'));
+
+        $this->assertSame('SOMETHING', $exception->getGatewayCode());
     }
 
     #[DataProvider('errorsOfJibit')]

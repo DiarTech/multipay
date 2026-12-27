@@ -526,7 +526,7 @@ if ($payment->via('snapppay')->supports(Feature::CHECK_ELIGIBILITY)) {
 }
 
 // Or list the features of a driver.
-$features = $payment->via('digipay')->features(); // [Feature::SETTLE, Feature::REFUND]
+$features = $payment->via('digipay')->features(); // [Feature::SETTLE, Feature::REFUND, Feature::INQUIRE_REFUND]
 
 // And whether it can refund a part of a payment.
 $partialRefunds = $payment->via('digipay')->supportsPartialRefunds(); // true
@@ -619,10 +619,18 @@ try {
 - **digipay** takes the tracking code of the refund or its `refundKey`, which you know without an answer too, and gives
   all three states. Give it the `type` and `refundType` details of the refund. A failed refund is only `FAILED` for a
   cause the document explains, the `resultCode` of the answer, and an unclear one for any other. A new refund needs a new
-  `refundKey`. When the gateway does not know the refund, with 1121 as `getGatewayCode()`, repeat the refund with the
-  same `refundKey`: that can not pay twice.
+  `refundKey`. When the gateway does not know the refund request, with 1121 as `getGatewayCode()`, send the same one
+  again: the same `refundKey`, amount, `type` and `refundType` can not pay twice. **Not so for a whole refund without an
+  amount:** that reverses the purchase, has no `refundKey`, and can not be looked up. Turn the `reverseWholeRefund`
+  setting off to send a refund request for it too.
 - **jibit** needs the transaction id of the payment and the id of the refund, and gives `DONE` or `PENDING`. A failed or
-  a cancelled refund is an unclear one, with its state as `getGatewayCode()`: the gateway can send it again.
+  a cancelled refund is an unclear one, with its state as `getGatewayCode()`: the gateway can send it again. The id of
+  the purchase, which older receipts of a refund have, is refused, since a payment can have more refunds. A refund in the
+  state `ON_HOLD_WAIT_FOR_VERIFY` stays `PENDING` until you verify it at the gateway: only a terminal with that option
+  has it, and the driver does not do it.
+
+The details of the inquiry hold the answer of the gateway, which can have the IBAN and the name of the payer: mind that
+before you store or log them.
 
 `inquiry()` returns an `Inquiry`. Its `getStatus()` gives a case of the `Shetabit\Multipay\Constants\PaymentStatus`
 enum, the same for every driver: `PENDING`, `PAID`, `VERIFIED`, `SETTLED`, `CANCELED`, `REFUNDED`, `FAILED` or

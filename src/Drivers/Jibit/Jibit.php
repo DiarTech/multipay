@@ -302,8 +302,9 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible, Refund
     /**
      * Ask the gateway for the state of one refund of the payment.
      *
-     * The gateway lists all refunds of a purchase, and the id of the refund, the `transferId` of its answer, tells which
-     * one is meant. The id of the purchase does that only while the payment has a single refund.
+     * The gateway lists all refunds of a purchase, and only the `transferId` of the answer to the refund tells which one is
+     * meant. The id of the purchase does not, even when the list has a single refund: the one meant may be missing in it.
+     * The receipt has the id of the purchase only when the gateway told no `transferId`.
      *
      * A failed or a cancelled refund is an unclear one, with its state as the gateway code: it may be sent again.
      *
@@ -318,6 +319,11 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible, Refund
         }
 
         $refundId = (string) $refundId;
+
+        if ($refundId === $purchaseId) {
+            throw new InvalidRefundException('The inquiry of a refund needs the id of the refund, not of the purchase.');
+        }
+
         $result = $this->attempt(
             fn (): mixed => $this->jibit->getRefunds($purchaseId),
             InvalidRefundException::class
@@ -328,10 +334,15 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible, Refund
         }
 
         $transfer = $this->transferOf($result['transfers'], $refundId, $purchaseId);
+
+        if ($transfer === []) {
+            throw $this->unclearRefund($refundId, 'The gateway does not list the refund, or lists it more than once.');
+        }
+
         $state = $transfer['state'] ?? null;
 
         if (!in_array($state, ['TRANSFERRED', ...self::PENDING_REFUNDS, ...self::FAILED_REFUNDS], true)) {
-            throw $this->unclearRefund($refundId);
+            throw $this->unclearRefund($refundId)->withGatewayCode(is_string($state) ? $state : null);
         }
 
         $status = $this->refundStatusOf($state, $refundId, ['TRANSFERRED'], self::FAILED_REFUNDS);
@@ -454,7 +465,7 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible, Refund
     }
 
     /**
-     * The one transfer with the given id, or the only one when the id is the one of the purchase.
+     * The one transfer with the given id.
      */
     private function transferOf(array $transfers, string $refundId, string $purchaseId): array
     {
@@ -466,7 +477,7 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible, Refund
                 $purchase = is_array($transfer) ? $transfer['refundId'] ?? $purchaseId : null;
 
                 return is_scalar($purchase) && (string) $purchase === $purchaseId
-                    && ($refundId === $purchaseId || is_scalar($id) && (string) $id === $refundId);
+                    && is_scalar($id) && (string) $id === $refundId;
             }
         ));
 

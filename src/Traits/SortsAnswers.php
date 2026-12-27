@@ -70,10 +70,11 @@ trait SortsAnswers
     /**
      * The exception for a refund the gateway made, whose answer has no state the document knows.
      */
-    protected function unclearRefund(string|int $refundId): UnclearRefundException
-    {
-        return new UnclearRefundException('The gateway made the refund, and gave no clear state of it.')
-            ->withRefundId($refundId);
+    protected function unclearRefund(
+        string|int $refundId,
+        string $message = 'The gateway made the refund, and gave no clear state of it.'
+    ): UnclearRefundException {
+        return new UnclearRefundException($message)->withRefundId($refundId);
     }
 
     /**
