@@ -41,11 +41,7 @@ trait SortsAnswers
         $isIn = static fn (array $codes): bool => in_array((string) $code, array_map(strval(...), $codes), true);
 
         $class = match (true) {
-            $isIn($unclear) => match ($exception) {
-                PurchaseFailedException::class => UnclearPurchaseException::class,
-                InvalidRefundException::class => UnclearRefundException::class,
-                default => UnclearPaymentException::class,
-            },
+            $isIn($unclear) => $this->unclearClass($exception),
             $isIn($refused) => match ($exception) {
                 PurchaseFailedException::class => PurchaseRefusedException::class,
                 InvalidRefundException::class => RefundRefusedException::class,
@@ -54,6 +50,33 @@ trait SortsAnswers
             default => $exception,
         };
 
-        return new $class($message, $status ?? (is_numeric($code) ? (int) $code : 0));
+        return (new $class($message, $status ?? (is_numeric($code) ? (int) $code : 0)))->withGatewayCode($code);
+    }
+
+    /**
+     * The exception for an answer that looks like a success and lacks what the document promises of one.
+     *
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception what the step throws
+     */
+    protected function unclear(
+        string $exception,
+        string $message,
+        int $status = 0
+    ): PurchaseFailedException|InvalidPaymentException {
+        return new ($this->unclearClass($exception))($message, $status);
+    }
+
+    /**
+     * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception
+     *
+     * @return class-string<PurchaseFailedException|InvalidPaymentException>
+     */
+    private function unclearClass(string $exception): string
+    {
+        return match ($exception) {
+            PurchaseFailedException::class => UnclearPurchaseException::class,
+            InvalidRefundException::class => UnclearRefundException::class,
+            default => UnclearPaymentException::class,
+        };
     }
 }

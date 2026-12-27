@@ -633,6 +633,10 @@ class Payment
                 $exception
             );
 
+            if ($exception instanceof PurchaseFailedException || $exception instanceof InvalidPaymentException) {
+                $failure->withGatewayCode($exception->getGatewayCode());
+            }
+
             throw $failure instanceof InvalidRefundException && $exception instanceof InvalidRefundException
                 ? $failure->withRefundId($exception->getRefundId())
                 : $failure;
