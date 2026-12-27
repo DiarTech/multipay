@@ -159,7 +159,12 @@ class VandarServicesTest extends ServiceTestCase
     public static function refundAnswers(): array
     {
         return [
-            'not enough money' => [['status' => 0, 'code' => 'refund_insufficient_balance'], 422, self::REFUSED],
+            'too little' => [['status' => 0, 'code' => 'refund_amount_below_minimum'], 422, self::REFUSED],
+            // a repeated refund may get these after the first one gave the money back
+            'not enough money' => [['status' => 0, 'code' => 'refund_insufficient_balance'], 422, self::PLAIN],
+            'nothing left' => [['status' => 0, 'code' => 'refund_amount_exceeds_remaining'], 422, self::PLAIN],
+            'another state' => [['status' => 0, 'code' => 'refund_invalid_transaction_status'], 422, self::PLAIN],
+            'a used number' => [['status' => 0, 'code' => 'refund_validation_failed'], 422, self::PLAIN],
             'an expired token' => [['error' => 'Unauthenticated.'], 401, self::PLAIN],
             'a proxy' => [['message' => 'Forbidden'], 403, self::PLAIN],
             'a broken service' => [['status' => 0, 'code' => 'refund_service_error'], 422, self::UNCLEAR],

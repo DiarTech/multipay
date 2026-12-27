@@ -51,18 +51,16 @@ class Vandar extends Driver implements Inquirable, Refundable
     ];
 
     /**
-     * The codes of a refund that was not accepted. An http status alone is none of them: a proxy can answer with one
-     * after the gateway took the refund.
+     * The codes of a refund that was not accepted, and that can not have been made before either.
+     *
+     * An http status alone is none of them: a proxy can answer with one after the gateway took the refund. Neither are
+     * the codes that a refund may get when it is repeated after a lost answer: the number was used, the money of the
+     * payment or of the wallet is gone, or the payment has another state.
      */
     private const array REFUND_REFUSALS = [
         'refund_amount_below_minimum',
         'refund_amount_exceeds_transaction',
-        'refund_amount_exceeds_remaining',
-        'refund_invalid_transaction_status',
         'refund_unsupported_port',
-        'refund_insufficient_balance',
-        'not_enough_resource',
-        'refund_validation_failed',
         'refund_transaction_not_found',
     ];
 
@@ -185,6 +183,10 @@ class Vandar extends Driver implements Inquirable, Refundable
         ]);
         $receipt->withFacts($this->factsOf($responseBody));
 
+        if ($receipt->getFacts()->amount === null) {
+            throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ تراکنش را اعلام نکرد.');
+        }
+
         // a payer who bears the fee pays more than the amount of the invoice
         $this->requireInvoiceAmount($receipt, true);
 
@@ -272,9 +274,10 @@ class Vandar extends Driver implements Inquirable, Refundable
                 : $this->failure(
                     InvalidRefundException::class,
                     $this->errorOf($responseBody) ?? 'خطا در هنگام استرداد تراکنش رخ داده است.',
-                    $this->codeOf($responseBody) ?? $response->getStatusCode(),
+                    $this->codeOf($responseBody),
                     self::REFUND_REFUSALS,
-                    self::REFUND_UNCLEAR
+                    self::REFUND_UNCLEAR,
+                    $this->codeOf($responseBody) === null ? $response->getStatusCode() : null
                 );
         }
 
