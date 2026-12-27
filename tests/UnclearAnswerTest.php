@@ -7,6 +7,9 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\RequestInterface;
+use Shetabit\Multipay\Constants\Feature;
+use Shetabit\Multipay\Contracts\GatewayRefusal;
 use Shetabit\Multipay\Contracts\UnclearAnswer;
 use Shetabit\Multipay\Drivers\Behpardakht\Behpardakht;
 use Shetabit\Multipay\Drivers\Parsian\Parsian;
@@ -16,6 +19,7 @@ use Shetabit\Multipay\Drivers\Yekpay\Yekpay;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Invoice;
+use Shetabit\Multipay\Payment;
 use Shetabit\Multipay\Tests\Support\FakesGateway;
 use Shetabit\Multipay\Tests\Support\Wsdl;
 
@@ -105,6 +109,71 @@ final class UnclearAnswerTest extends TestCase
     ];
 
     /**
+     * What the features ask for besides that.
+     */
+    private const array FEATURE_DETAILS = [
+        'type' => 5,
+        'invoiceNumber' => '5',
+        'deliveryDate' => '2026-12-26',
+        'products' => ['A product'],
+        'purchaseProviderId' => '5',
+        'providerId' => '6',
+        'refundKey' => 'refund-1',
+        'refundReason' => 'REQUESTED_BY_CUSTOMER',
+        'refundAddress' => 'address',
+        'transId' => '100',
+        'transaction_id' => '100',
+        'captureId' => '100',
+        'payment_id' => '100',
+        'token' => '100',
+        'RefNum' => '100',
+        'SaleOrderId' => '5',
+        'localInvoiceId' => '100',
+        'digitalreceipt' => '100',
+        'systemTraceAuditNumber' => '100',
+        'traceNo' => '100',
+        'uuid' => '100',
+        'urlId' => '100',
+    ];
+
+    /**
+     * What lets a feature get as far as its gateway.
+     */
+    private const array FEATURE_SETTINGS = [
+        'zibal' => ['accessToken' => 'token', 'refundAccountId' => '1'],
+        'vandar' => ['accessToken' => 'token', 'business' => 'shop'],
+    ];
+
+    /**
+     * The answer to a login, by the names of every gateway that has one.
+     */
+    private const array LOGIN = [
+        'access_token' => 'token-1',
+        'accessToken' => 'token-1',
+        'refreshToken' => 'token-2',
+        'token' => 'token-1',
+        'expires_in' => 3600,
+        'resultCode' => 0,
+        'resultMsg' => 'Successful',
+        'success' => true,
+        'result' => ['token' => 'token-1'],
+    ];
+
+    /**
+     * The end of the url of the login, for the drivers that have one.
+     */
+    private const array LOGIN_URLS = [
+        'bajet' => '/jetpay/token',
+        'digipay' => '/oauth/token',
+        'jibit' => '/tokens',
+        'pasargad' => '/token/getToken',
+        'paypal' => '/oauth2/token',
+        'rayanpay' => '/token',
+        'snapppay' => '/oauth/token',
+        'torobpay' => '/oauth/token',
+    ];
+
+    /**
      * Bodies that say nothing.
      */
     private const array NOTHING = ['', '{}', 'null'];
@@ -184,6 +253,95 @@ final class UnclearAnswerTest extends TestCase
     }
 
     /**
+     * A proxy, or a service that changed, may answer with a document of its own. That is neither a success nor a refusal.
+     */
+    #[DataProvider('steps')]
+    public function testAMessageAloneIsNoSuccessAndNoRefusal(string $driver, Feature|string $step, int $status): void
+    {
+        if ($driver === 'etebarino' && $status === 200) {
+            $this->markTestSkipped('Etebarino has no document that tells how it answers.');
+        }
+
+        $isLogin = static fn (RequestInterface $request): bool => isset(self::LOGIN_URLS[$driver])
+            && str_ends_with($request->getUri()->getPath(), self::LOGIN_URLS[$driver]);
+        $payment = $this->paymentWith(
+            $driver,
+            array_fill(0, 9, static fn (RequestInterface $request): Response => $isLogin($request)
+                ? new Response(200, [], json_encode(self::LOGIN, JSON_THROW_ON_ERROR))
+                : new Response($status, [], '{"message":"Something happened"}')),
+            array_merge($this->settingsOf($driver), self::FEATURE_SETTINGS[$driver] ?? []),
+            self::CALLBACKS[$driver] ?? []
+        );
+
+        if ($step !== 'purchase') {
+            $payment->amount(1000)
+                ->detail([...self::DETAILS, ...self::FEATURE_DETAILS])
+                ->transactionId('100')
+                ->referenceId('100');
+        }
+
+        try {
+            $this->take($payment, $driver, $step);
+        } catch (PurchaseFailedException|InvalidPaymentException $exception) {
+            $this->assertNotInstanceOf(GatewayRefusal::class, $exception, (string) $exception);
+            $this->assertNotEmpty($this->sent, 'The driver sent no request: '.$exception->getMessage());
+            $this->assertFalse(
+                $isLogin(end($this->sent)['request']),
+                'The driver only logged in: '.end($this->sent)['request']->getUri().' '.$exception->getMessage()
+            );
+
+            return;
+        }
+
+        $this->fail('The driver took the answer for a success.');
+    }
+
+    private function take(Payment $payment, string $driver, Feature|string $step): void
+    {
+        if ($step === 'purchase') {
+            $payment->purchase($this->invoiceOf());
+
+            // it only sends the purchase when the payer goes to pay
+            if ($driver === 'pasargad') {
+                $payment->pay();
+            }
+
+            return;
+        }
+
+        match ($step) {
+            'verify' => $payment->verify(),
+            Feature::INQUIRY => $payment->inquiry(),
+            Feature::CHECK_ELIGIBILITY => $payment->checkEligibility(),
+            Feature::SETTLE => $payment->settle(),
+            Feature::CANCEL => $payment->cancel(),
+            Feature::REFUND => $payment->refund(),
+            Feature::REVERSE => $payment->reverse(),
+            Feature::UPDATE => $payment->update(),
+        };
+    }
+
+    /**
+     * @return iterable<string, array{string, Feature|string, int}>
+     */
+    public static function steps(): iterable
+    {
+        foreach (array_keys(self::packageConfig()['map']) as $driver) {
+            if (in_array($driver, ['local', 'nano'], true)) {
+                continue;
+            }
+
+            foreach (['purchase', 'verify', ...(new Payment())->via($driver)->features()] as $step) {
+                foreach ([200, 403] as $status) {
+                    $name = $step instanceof Feature ? $step->name : $step;
+
+                    yield "$name of $driver with $status" => [$driver, $step, $status];
+                }
+            }
+        }
+    }
+
+    /**
      * @return iterable<string, array{string, Response|ConnectException}>
      */
     public static function drivers(): iterable
@@ -241,6 +399,7 @@ final class UnclearAnswerTest extends TestCase
                     'bpVerifyRequest' => [$six, ['return']],
                     'bpSettleRequest' => [$six, ['return']],
                     'bpInquiryRequest' => [$six, ['return']],
+                    'bpRefundRequest' => [[...$six, 'refundAmount'], ['return']],
                     'bpReversalRequest' => [$six, ['return']],
                 ]),
             ]]],
@@ -259,6 +418,7 @@ final class UnclearAnswerTest extends TestCase
                 'https://sep.shaparak.ir'.Saman::VERIFICATION_URL => Wsdl::rpc('https://sep.test/verify', [
                     'VerifyTransaction' => ['RefNum', 'MID'],
                     'reverseTransaction1' => ['RefNum', 'MID', 'Password', 'Amount'],
+                    'reverseTransaction' => ['RefNum', 'MID', 'UserName', 'Password'],
                 ]),
             ]]],
             'sizpay' => ['http' => ['wsdl' => [

@@ -633,7 +633,9 @@ class Payment
                 $exception
             );
 
-            if ($exception instanceof PurchaseFailedException || $exception instanceof InvalidPaymentException) {
+            if ($failure instanceof PurchaseFailedException && $exception instanceof PurchaseFailedException
+                || $failure instanceof InvalidPaymentException && $exception instanceof InvalidPaymentException
+            ) {
                 $failure->withGatewayCode($exception->getGatewayCode());
             }
 
