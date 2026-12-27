@@ -608,7 +608,8 @@ in its details.
 details a feature needs on the receipt: store them with the order, and give them back with `detail()`.
 
 - **behpardakht**: `verify()` settles the payment, and gives it back when the gateway clearly refuses to settle it: the
-  `autoSettle` and `reverseUnsettled` settings switch that off. The features use the transaction id, and the
+  `autoSettle` and `reverseUnsettled` settings switch that off. It also gives a payment back that the gateway did not
+  verify: `reverseUnverified` switches that off. The features use the transaction id, and the
   `SaleOrderId` detail with the reference id. **Give the `SaleOrderId` detail of the purchase to `verify()`, or turn
   `checkOrderId` on**: the gateway does not tell the amount or the order of a payment, so without it a payer can come
   back with the payment of another, cheaper order. The `orderChecked` detail of the receipt tells whether it was
@@ -619,6 +620,10 @@ details a feature needs on the receipt: store them with the order, and give them
   reference id is new.
 - **pasargad**: `verify()` confirms the payment, and a confirmed payment can not be reversed. With `autoSettle` off,
   call `settle()` or `reverse()` yourself. Both need the `urlId` detail of the receipt.
+- **fanavacard**: `verify()` gives a payment of another amount back by itself: `reverseMismatch` switches that off. Then
+  it throws an `AmountMismatchException`, and what becomes of the payment is yours to decide.
+- **nextpay**, **irandargah** and **digify**: the purchase keeps the order number it sent as the `purchaseOrderId`
+  detail of the invoice. Give it back to `verify()`: without it, the driver sends the one of the browser of the payer.
 - **payping**: `reverse()` needs a purchase that was made with the `isReversible` setting on.
 - **sepehr**: `reverse()` needs the `digitalreceipt` detail; **irankish** the `systemTraceAuditNumber` detail and the
   reference id; **fanavacard** the `RefNum` detail.
@@ -640,6 +645,8 @@ details a feature needs on the receipt: store them with the order, and give them
   them with a payment of your own first: etebarino may still take an error it words in an unknown way for a success.
 - **payfa** and **minipay**: give `verify()` the transaction id of the purchase. Without it, a payer can come back with
   the payment of another order, and the gateways tell no amount that could be compared.
+- **parspal**: a payment above the amount of the invoice counts as paid, as in the original. `acceptHigherAmount` off
+  refuses it.
 - **parspal** and **digify**: the gateway verifies what the browser of the payer brings. Refuse a reference id that
   another order of yours has already, and give `verify()` of digify the transaction id of the purchase. Digify does not
   document the amount it answers with, so compare the details of its receipt with your order.
@@ -700,7 +707,7 @@ The features are made so that you can switch to another driver later without rew
 - Store the driver, the transaction id and the reference id of every payment: the features of a later request need
   them, whichever driver it is.
 - Decide on `Inquiry::getStatus()` and the `PaymentStatus` cases, not on the details: the details are different for
-  every gateway.
+  every gateway. For your logs, `getGatewayCode()` of an exception tells the code of the gateway as it came.
 - Give amounts in the currency of the invoice, as everywhere in the package: the drivers convert them for their
   gateway.
 - Catch `PurchaseFailedException` around the purchase, and `InvalidPaymentException` around the verification and the

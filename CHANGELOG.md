@@ -36,6 +36,14 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - **Azki:** the amounts of the `items` detail stay as they are, and are sent in rials.
 - **Paypal:** a completed order whose answer does not tell the state of its payment is an unclear payment.
 - **Daracard:** the purchase fails when the gateway gives no token.
+- **Payping:** `verify()` and `reverse()` took any answer with the status of a success. Now the answer has to name the
+  payment, and `verify()` compares the amount.
+- **Digipay:** an answer without its `result.status` is an unclear payment, and no success.
+- **Vandar:** a refund answered with 400, 401 or 403 is no refusal: a proxy can answer so after the refund was made.
+- **Nextpay, IranDargah and Digify:** the purchase keeps the order number it sent as the `purchaseOrderId` detail. Store
+  it, and give it to `verify()`, which takes the one the browser of the payer brings without it.
+- **Asanpardakht:** the `localInvoiceId` detail of the invoice wins over the number of the callback.
+- **Jibit:** the tokens have other names in the cache, so the first request logs in again.
 - **Zarinpal and Pna:** a payment that was verified before throws a `PreviouslyVerifiedException` when the invoice has no
   transaction id, since the browser of the payer brought it.
 - The errors of Guzzle and of the SOAP client, which some drivers let through, come out as the exceptions of the package.
@@ -55,6 +63,10 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - `Feature::REVERSE` (`Reversible`, `reverse()`, `reversalMinutes()`): taking the whole payment back shortly after it was
   made, apart from a refund. Asanpardakht, Behpardakht, Fanavacard, Irankish, Jibit, Nextpay, Pasargad, Payping, Pna,
   Saman, SEP, Sepehr and Zarinpal have it.
+- `getGatewayCode()` of the exceptions: the code of the gateway as it came, also when it is a word.
+- Settings whose defaults keep what the drivers did: `reverseUnverified` of Behpardakht and `reverseMismatch` of
+  Fanavacard, for the payments the drivers give back by themselves, `acceptHigherAmount` of Parspal, and `currency` of
+  Daracard.
 - `InvalidRefundException::getRefundId()`, the id of a refund that the gateway made before it failed.
 - `PreviouslyVerifiedException::getReceipt()`, for the gateways that tell a payment again; `AmountMismatchException` and
   `SettlementFailedException`, with their receipts.
@@ -70,6 +82,15 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 
 ### Fixed
 - The drivers sort the codes of their gateways by the documents, and the exceptions carry the codes.
+- **Sizpay:** two purchases in the same second had the same order id.
+- **Jibit:** two merchants with the same folder for the tokens shared one login.
+- **Rayanpay:** a callback url with a query of its own got a second `?`.
+- **Sepordeh:** the values of an answer keep their upper case letters.
+- **Aqayepardakht:** the facts of the receipt do not tell an amount that the gateway did not tell.
+- **Asanpardakht and Toman:** a page or an object with the status of a success is no success of an operation that is
+  answered without a body. The `inquiry()` of Stripe, Paypal and Xendit fails when the answer tells no state.
+- **SnappPay, Atipay and Parsian:** an answer without a token or a message ends in an exception of the package, and in
+  no warning of PHP.
 - An answer that is missing, empty or no document is no success, and ends in an exception of the
   package. Toman verifies a deal without a body, and Etebarino may answer with a bare word.
 - **Behpardakht:** a payment that is verified but not settled has a state of its own, and a payment that was accepted
