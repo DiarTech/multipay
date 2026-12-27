@@ -173,7 +173,7 @@ class Paystar extends Driver implements Inquirable
         $status = $body['status'] ?? null;
 
         if ($status === self::ALREADY_VERIFIED) {
-            throw new PreviouslyVerifiedException($this->translateStatus($status), $status);
+            throw new PreviouslyVerifiedException($this->translateStatus($status), $status)->withGatewayCode($status);
         }
 
         if ($status !== 1) {

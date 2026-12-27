@@ -87,6 +87,16 @@ class ParspalServicesTest extends ServiceTestCase
         $this->assertFails($kind, static fn () => $payment->{$step}());
     }
 
+    public function testAnUnclearFailureKeepsTheCodeOfTheGatewayToo(): void
+    {
+        $answer = ['status' => 'ERROR', 'error_code' => 'SOMETHING_NEW', 'message' => 'x'];
+        $payment = $this->paymentWith('parspal', [$this->answer($answer, 500)])->amount(1000);
+
+        $exception = $this->assertFails(self::UNCLEAR, static fn () => $payment->purchase());
+
+        $this->assertSame('SOMETHING_NEW', $exception->getGatewayCode());
+    }
+
     public function testAFailureKeepsTheCodeOfTheGateway(): void
     {
         $payment = $this->payment(['error_code' => 'INVALID_AMOUNT']);

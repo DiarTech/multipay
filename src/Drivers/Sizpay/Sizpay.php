@@ -175,7 +175,7 @@ class Sizpay extends Driver
         $message = $result['Message'] ?? 'خطا در انجام عملیات رخ داده است';
 
         if ($code === self::PREVIOUSLY_VERIFIED) {
-            throw new PreviouslyVerifiedException($message, (int) $code);
+            throw new PreviouslyVerifiedException($message, (int) $code)->withGatewayCode($code);
         }
 
         if (! $this->isSuccessful($result) || empty($result['RefNo'])) {

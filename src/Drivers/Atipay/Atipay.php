@@ -178,7 +178,8 @@ class Atipay extends Driver
 
                 $code = $answer['errorCode'] ?? null;
 
-                throw new InvalidPaymentException($error_message, is_numeric($code) ? (int) $code : 0);
+                throw new InvalidPaymentException($error_message, is_numeric($code) ? (int) $code : 0)
+                    ->withGatewayCode(is_scalar($code) ? (string) $code : null);
             }
 
             return $receipt;

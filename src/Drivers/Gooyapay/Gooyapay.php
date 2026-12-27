@@ -192,7 +192,7 @@ class Gooyapay extends Driver
         $status = $this->statusOf($body);
 
         if ($status === 101 && empty($body['RefID'])) {
-            throw new PreviouslyVerifiedException($this->messageOf($body), 101);
+            throw new PreviouslyVerifiedException($this->messageOf($body), 101)->withGatewayCode(101);
         }
 
         if ($status !== 100 && $status !== 101) {
@@ -215,7 +215,9 @@ class Gooyapay extends Driver
         $this->requireInvoiceAmount($receipt, sent: $amount * 10);
 
         if ($status === 101) {
-            throw new PreviouslyVerifiedException($this->messageOf($body), 101)->withReceipt($receipt);
+            throw new PreviouslyVerifiedException($this->messageOf($body), 101)
+                ->withGatewayCode(101)
+                ->withReceipt($receipt);
         }
 
         return $receipt;

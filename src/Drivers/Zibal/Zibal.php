@@ -214,7 +214,8 @@ class Zibal extends Driver implements Inquirable, Refundable
 
         if ($result == self::ALREADY_VERIFIED) {
             // transaction has been verified before
-            throw new PreviouslyVerifiedException($this->translateStatus($result), (int) $result);
+            throw new PreviouslyVerifiedException($this->translateStatus($result), (int) $result)
+                ->withGatewayCode((int) $result);
         }
 
         if ($result != self::SUCCESS) {

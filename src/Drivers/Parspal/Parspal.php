@@ -175,7 +175,7 @@ class Parspal extends Driver
         $status = $body['status'] ?? null;
 
         if ($status === self::PREVIOUSLY_VERIFIED) {
-            throw new PreviouslyVerifiedException($this->messageOf($body));
+            throw new PreviouslyVerifiedException($this->messageOf($body))->withGatewayCode($status);
         }
 
         if ($status !== self::PAYMENT_VERIFY_STATUS_OK) {

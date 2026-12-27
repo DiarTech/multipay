@@ -217,7 +217,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
         }
 
         if ($isRepeated) {
-            $exception = new PreviouslyVerifiedException($this->translateStatus($code), (int) $code);
+            $exception = new PreviouslyVerifiedException($this->translateStatus($code), (int) $code)
+                ->withGatewayCode($code);
 
             // it may be the payment of another order
             throw $isOrderChecked ? $exception->withReceipt($receipt) : $exception;
@@ -464,9 +465,9 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
             && $this->tryToReverse($data)
         );
 
-        throw $isGone
+        throw ($isGone
             ? new PaymentRefusedException($message, (int) $code)
-            : new SettlementFailedException($receipt, $message, (int) $code);
+            : new SettlementFailedException($receipt, $message, (int) $code))->withGatewayCode($code);
     }
 
     /**

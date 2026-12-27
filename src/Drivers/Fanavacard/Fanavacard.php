@@ -160,7 +160,7 @@ class Fanavacard extends Driver implements Reversible
         $result = $this->resultOf($response_data);
 
         if ($result === self::VERIFIED_BEFORE) {
-            throw new PreviouslyVerifiedException($result);
+            throw new PreviouslyVerifiedException($result)->withGatewayCode($result);
         }
 
         if ($result !== self::SUCCEEDED) {

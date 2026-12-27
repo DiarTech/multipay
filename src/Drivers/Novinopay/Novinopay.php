@@ -152,7 +152,7 @@ class Novinopay extends Driver
         $status = $this->status($body);
 
         if ($status === '101' && !isset($body['data']['ref_id'])) {
-            throw new PreviouslyVerifiedException($this->errorMessage($body), 101);
+            throw new PreviouslyVerifiedException($this->errorMessage($body), 101)->withGatewayCode(101);
         }
 
         if ($status !== '100' && $status !== '101') {
