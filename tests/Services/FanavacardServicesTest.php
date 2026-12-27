@@ -6,6 +6,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Payment;
@@ -27,6 +28,22 @@ class FanavacardServicesTest extends ServiceTestCase
             ->amount(1000)
             ->transactionId('token-1');
     }
+
+    /**
+     * The answer to an inquiry in the guide.
+     */
+    private const array PAID = [
+        'Result' => 'erSucceed',
+        'ResponseCode' => '0',
+        'ReferenceNum' => '70825***272121717996',
+        'Amount' => 1000,
+        'Rrn' => '092000000445',
+        'Trace' => 1234,
+        'TransDate' => '20190428192721',
+        'MaskPan' => '627488******1254',
+        'Lang' => 'fa',
+        'Token' => 'token-1',
+    ];
 
     #[DataProvider('purchaseResults')]
     public function testAPurchaseSortsTheResultsOfTheGateway(array $answer, string $kind): void
@@ -110,6 +127,83 @@ class FanavacardServicesTest extends ServiceTestCase
             PreviouslyVerifiedException::class,
             $this->assertFails(self::PLAIN, static fn () => $payment->verify())
         );
+    }
+
+    public function testAnInquiryTellsThePaymentOfTheToken(): void
+    {
+        $inquiry = $this->payment([$this->answer(self::PAID)], [], [])->inquiry();
+        $facts = $inquiry->getFacts();
+
+        // not whether it was verified
+        $this->assertSame(PaymentStatus::PAID, $inquiry->getStatus());
+        $this->assertSame('fanavacard', $inquiry->getDriver());
+        $this->assertSame(1000, $facts->amount);
+        $this->assertSame('092000000445', $facts->referenceNumber);
+        $this->assertSame('627488******1254', $facts->cardNumber);
+        $this->assertFalse($facts->cardFromCallback);
+        // the summer time of that year in Tehran
+        $this->assertSame('2019-04-28 14:57:21', $facts->paidAt?->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('70825***272121717996', $inquiry->getDetail('ReferenceNum'));
+        $this->assertStringEndsWith('/ref-payment/RestServices/mts/inquiryMerchantToken/', $this->sentUrl());
+        $this->assertSame(['WSContext', 'Token'], array_keys($this->sentJson()));
+        $this->assertSame('token-1', $this->sentJson()['Token']);
+    }
+
+    public function testTheSettingsOfAnOlderVersionHaveNoAddressForTheInquiry(): void
+    {
+        $this->payment([$this->answer(self::PAID)], ['apiInquiryUrl' => null], [])->inquiry();
+
+        $this->assertStringEndsWith('/ref-payment/RestServices/mts/inquiryMerchantToken/', $this->sentUrl());
+    }
+
+    #[DataProvider('unknownPayments')]
+    public function testAnInquiryDoesNotGuessAPayment(array $answer): void
+    {
+        $inquiry = $this->payment([$this->answer($answer + self::PAID)], [], [])->inquiry();
+
+        $this->assertSame(PaymentStatus::UNKNOWN, $inquiry->getStatus());
+        $this->assertNull($inquiry->getFacts()?->amount);
+    }
+
+    public static function unknownPayments(): array
+    {
+        return [
+            'another response code' => [['ResponseCode' => '51']],
+            'no response code' => [['ResponseCode' => null]],
+            'an empty response code' => [['ResponseCode' => '']],
+            'no reference number' => [['ReferenceNum' => null]],
+            'an empty reference number' => [['ReferenceNum' => ' ']],
+            'no amount' => [['Amount' => null]],
+            'an amount of zero' => [['Amount' => 0]],
+        ];
+    }
+
+    #[DataProvider('failedInquiries')]
+    public function testAFailedInquiryIsNoFailedPayment(array $answer, string $kind): void
+    {
+        $payment = $this->payment([$this->answer($answer)], [], []);
+
+        $this->assertFails($kind, static fn () => $payment->inquiry());
+    }
+
+    public static function failedInquiries(): array
+    {
+        return [
+            'no success' => [['Result' => 'erScm_InquryNotApprove'], self::PLAIN],
+            'not paid' => [['Result' => 'erScm_OrgTransNotApproved'], self::PLAIN],
+            'a wrong token' => [['Result' => 'erMts_InvalidToken'], self::PLAIN],
+            'the switch does not answer' => [['Result' => 'erScm_TimeoutFromSwitch'], self::UNCLEAR],
+            'another token' => [['Token' => 'token-2'] + self::PAID, self::UNCLEAR],
+            'no token' => [['Token' => null] + self::PAID, self::UNCLEAR],
+        ];
+    }
+
+    public function testAnInquiryNeedsTheToken(): void
+    {
+        $payment = $this->paymentWith('fanavacard', [], [], [])->amount(1000);
+
+        $this->assertFails(self::PLAIN, static fn () => $payment->inquiry());
+        $this->assertSame([], $this->sent);
     }
 
     #[DataProvider('mismatches')]

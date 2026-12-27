@@ -114,7 +114,7 @@ class DriverFeaturesTest extends TestCase
                 Feature::REFUND,
                 Feature::UPDATE,
             ]],
-            'fanavacard' => ['fanavacard', [Feature::REVERSE]],
+            'fanavacard' => ['fanavacard', [Feature::INQUIRY, Feature::REVERSE]],
             'jibit' => ['jibit', [
                 Feature::INQUIRY,
                 Feature::REFUND,

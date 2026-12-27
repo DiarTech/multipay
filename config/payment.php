@@ -71,6 +71,7 @@ return [
             'apiPurchaseUrl' => 'ref-payment/RestServices/mts/generateTokenWithNoSign/',
             'apiVerificationUrl' => 'ref-payment/RestServices/mts/verifyMerchantTrans/',
             'apiReverseAmountUrl' => 'ref-payment/RestServices/mts/reverseMerchantTrans/',
+            'apiInquiryUrl' => 'ref-payment/RestServices/mts/inquiryMerchantToken/',
             'username' => 'xxxxxxx',
             'password' => 'xxxxxxx',
             'callbackUrl' => 'http://yoursite.com/path/to',

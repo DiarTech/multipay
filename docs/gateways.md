@@ -25,7 +25,7 @@ responses. Try a gateway with a payment of your own before you rely on a refund 
 | digify | not found in public | - | - | - | - | Given with the contract. |
 | digipay | [UPG](https://www.mydigipay.com/developers/docs/upg/) | 3 min | not documented any more | part | - | There is an inquiry of refunds, but none of payments. |
 | etebarino | not found: the certificate of its site is not valid | - | - | - | - | |
-| fanavacard | [Token based REST 1/4](https://fanavacard.ir/?page_id=489), 1399/08/28 | - | yes, no limit told | not documented | - | The states of its inquiry are not told. |
+| fanavacard | [Token based REST 1/4](https://fanavacard.ir/?page_id=489), 1399/08/28 | - | yes, no limit told | not documented | yes | The inquiry tells that the payer paid, and not whether the payment was verified or given back. |
 | gooyapay | [Web service](https://gooyapay.ir/public/document) | - | not documented | not documented | - | |
 | irandargah | none for the first version any more | - | - | - | - | Use `irandargahv2`. |
 | irandargahv2 | [API 2.5.4](https://docs.irandargah.com/) | - | not documented | part | yes | The refund is only in the SDK of the company (1.1.0). A repeated key counts for 24 hours. |

@@ -4,6 +4,8 @@ namespace Shetabit\Multipay\Drivers\Fanavacard;
 
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Reversible;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
@@ -12,6 +14,7 @@ use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Exceptions\PurchaseFailedException;
 use Shetabit\Multipay\Exceptions\UnclearPaymentException;
+use Shetabit\Multipay\Inquiry;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
@@ -23,14 +26,14 @@ use const CURLOPT_SSL_CIPHER_LIST;
 /**
  * Fanava Card, with the services of its guide, version 1/4 (1399/08/28), read on 2026-12-26.
  *
- * The guide does not tell what the states of an inquiry mean, so there is none here.
- *
  * @see https://fanavacard.ir/?page_id=489
  */
-class Fanavacard extends Driver implements Reversible
+class Fanavacard extends Driver implements Inquirable, Reversible
 {
     use AsksGateway;
     use HasIranCurrency;
+
+    private const string INQUIRY_URL = 'ref-payment/RestServices/mts/inquiryMerchantToken/';
 
     private const string SUCCEEDED = 'erSucceed';
 
@@ -191,6 +194,53 @@ class Fanavacard extends Driver implements Reversible
     }
 
     /**
+     * Ask the gateway for the payment of the token of the invoice, for example when the payer did not come back.
+     *
+     * The gateway gives the data of the payment only when it was made. It does not tell whether the payment was verified
+     * or given back after that, so a `PAID` payment may be any of these: only verify() tells which one.
+     *
+     * @throws InvalidPaymentException
+     */
+    public function inquiry(): Inquiry
+    {
+        $token = (string) $this->requireTransactionId();
+        $answer = $this->send(
+            $this->settings->apiInquiryUrl ?? self::INQUIRY_URL,
+            ['Token' => $token],
+            InvalidPaymentException::class
+        );
+        $result = $this->resultOf($answer);
+
+        // a refused inquiry is no refused payment: the payer may still pay with the token
+        if ($result !== self::SUCCEEDED) {
+            throw $this->failed(InvalidPaymentException::class, $result, []);
+        }
+
+        if (($answer['Token'] ?? null) !== $token) {
+            throw new UnclearPaymentException('درگاه اطلاعات توکن دیگری را اعلام کرد.');
+        }
+
+        // the guide explains no other response code than the one of its sample
+        $isPaid = in_array($answer['ResponseCode'] ?? null, ['0', 0], true)
+            && $this->isId($answer['ReferenceNum'] ?? null)
+            && is_numeric($answer['Amount'] ?? null)
+            && $answer['Amount'] > 0;
+
+        if (!$isPaid) {
+            return new Inquiry('fanavacard', PaymentStatus::UNKNOWN)->detail($answer);
+        }
+
+        return new Inquiry('fanavacard', PaymentStatus::PAID)
+            ->detail($answer)
+            ->withFacts(PaymentFacts::read(
+                amount: $answer['Amount'],
+                referenceNumber: $answer['Rrn'] ?? null,
+                cardNumber: $answer['MaskPan'] ?? null,
+                paidAt: $this->timeOf($answer['TransDate'] ?? null),
+            ));
+    }
+
+    /**
      * Take the whole verified payment back. The gateway does not tell until when.
      *
      * The invoice needs the transaction id of the purchase and the `RefNum` detail of the receipt.
@@ -228,6 +278,16 @@ class Fanavacard extends Driver implements Reversible
     public static function reversalMinutes(): int|null
     {
         return null;
+    }
+
+    /**
+     * The time of the gateway, like 20190428192721, in a form that can be read.
+     */
+    private function timeOf(mixed $time): string|null
+    {
+        return is_scalar($time) && preg_match('/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/', (string) $time, $parts) === 1
+            ? vsprintf('%s-%s-%s %s:%s:%s', array_slice($parts, 1))
+            : null;
     }
 
     /**

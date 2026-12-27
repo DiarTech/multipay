@@ -498,7 +498,7 @@ same name.
 
 | Feature | `Payment` method | Contract | What it does | Drivers |
 |---|---|---|---|---|
-| `Feature::INQUIRY` | `inquiry(): Inquiry` | `Inquirable` | Asks the gateway for the state of the payment, without changing it. | asanpardakht, bajet, behpardakht, cryptomus, irandargahv2, irankish, jibit, pasargad, paypal, payping, paystar, pna, sepordeh, skrill, snapppay, stripe, toman, torobpay, vandar, xendit, zarinpal, zibal |
+| `Feature::INQUIRY` | `inquiry(): Inquiry` | `Inquirable` | Asks the gateway for the state of the payment, without changing it. | asanpardakht, bajet, behpardakht, cryptomus, fanavacard, irandargahv2, irankish, jibit, pasargad, paypal, payping, paystar, pna, sepordeh, skrill, snapppay, stripe, toman, torobpay, vandar, xendit, zarinpal, zibal |
 | `Feature::CHECK_ELIGIBILITY` | `checkEligibility(): Eligibility` | `EligibilityCheckable` | Asks the gateway, before the purchase, whether the amount of the invoice can be paid with it. | snapppay, torobpay |
 | `Feature::SETTLE` | `settle(): ReceiptInterface` | `Settleable` | Settles a verified payment, for the gateways that do not finish a payment without it, for example once its goods are delivered. | asanpardakht, behpardakht, digipay, pasargad, snapppay, torobpay |
 | `Feature::CANCEL` | `cancel(): ReceiptInterface` | `Cancelable` | Cancels the whole payment. | asanpardakht, snapppay, toman, torobpay |
@@ -675,7 +675,9 @@ details a feature needs on the receipt: store them with the order, and give them
 - **pasargad**: `verify()` confirms the payment, and a confirmed payment can not be reversed. With `autoSettle` off,
   call `settle()` or `reverse()` yourself. Both need the `urlId` detail of the receipt.
 - **fanavacard**: `verify()` gives a payment of another amount back by itself: `reverseMismatch` switches that off. Then
-  it throws an `AmountMismatchException`, and what becomes of the payment is yours to decide.
+  it throws an `AmountMismatchException`, and what becomes of the payment is yours to decide. `inquiry()` uses the
+  transaction id and tells that the payer paid, as `PAID`, but not whether the payment was verified or given back since:
+  `verify()` tells that.
 - **nextpay**, **irandargah** and **digify**: the purchase keeps the order number it sent as the `purchaseOrderId`
   detail of the invoice. Give it back to `verify()`: without it, the driver sends the one of the browser of the payer.
 - **payping**: `reverse()` needs a purchase that was made with the `isReversible` setting on.

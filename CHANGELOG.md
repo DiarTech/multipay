@@ -67,6 +67,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - A log that writes the previous exceptions too may hold the url and a part of the answer of the gateway.
 
 ### Added
+- **Fanavacard:** `inquiry()`, for a payer who did not come back or a verification whose answer was lost. New setting:
+  `apiInquiryUrl`.
 - `inquireRefund()`, the feature `Feature::INQUIRE_REFUND`: the state of one refund at Digipay and Jibit, as a
   `RefundStatus`, which has a `FAILED` case for it.
 - Two contracts that tell the failures apart, for every step: `GatewayRefusal`, when the gateway clearly said no, and
