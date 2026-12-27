@@ -50,6 +50,51 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
     private const int NOT_FOUND = 472;
 
     /**
+     * The http statuses the guide explains. Another one may be the one of a proxy.
+     */
+    private const array STATUSES = [
+        400 => 'bad request',
+        401 => 'unauthorized. probably wrong or unsent header(s)',
+        471 => 'identity not trusted to proceed',
+        472 => 'no records found',
+        473 => 'invalid merchant username or password',
+        474 => 'invalid incoming request machine ip. check response body to see your actual public IP address',
+        475 => 'invoice identifier is not a number',
+        476 => 'request amount is not a number',
+        477 => 'request local date length is invalid',
+        478 => 'request local date is not in valid format',
+        479 => 'invalid service type id',
+        480 => 'invalid payer id',
+        481 => 'incorrect settlement description format',
+        482 => 'settlement slices does not match total amount',
+        483 => 'unregistered iban',
+        484 => 'internal error for other reasons',
+        485 => 'invalid local date',
+        486 => 'amount not in range',
+        487 => 'service not found or not available for merchant',
+        488 => 'invalid default callback',
+        489 => 'duplicate local invoice id',
+        490 => 'merchant disabled or misconfigured',
+        491 => 'too many settlement destinations',
+        492 => 'unprocessable request',
+        493 => 'error processing special request for other reasons like business restrictions',
+        494 => 'invalid payment_id for governmental payment',
+        495 => 'invalid referenceId in additionalData',
+        496 => 'invalid json in additionalData',
+        497 => 'invalid payment_id location',
+        571 => 'misconfiguration OR not yet processed',
+        572 => 'misconfiguration OR transaction status undetermined',
+        573 => 'misconfiguraed valid ips for configuration OR unable to request for verification due to an internal error',
+        574 => 'internal error in uthorization',
+        575 => 'no valid ibans found for merchant',
+        576 => 'internal error',
+        577 => 'internal error',
+        578 => 'no default sharing is defined for merchant',
+        579 => 'cant submit ibans with default sharing endpoint',
+        580 => 'error processing special request'
+    ];
+
+    /**
      * Asanpardakht constructor.
      * Construct the class with the relevant settings.
      *
@@ -389,7 +434,7 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
         if ($result['status_code'] != 200) {
             // the guide has its codes in the http status
             throw new $exception($this->translateStatus($result['status_code']), $result['status_code'])
-                ->withGatewayCode($result['status_code']);
+                ->withGatewayCode($this->gatewayCode($result['status_code']));
         }
 
         if (!$this->isDone($result)) {
@@ -477,7 +522,8 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
      */
     protected function purchaseFailed(int|string|null $status) : never
     {
-        throw new PurchaseFailedException($this->translateStatus($status), (int) $status);
+        throw new PurchaseFailedException($this->translateStatus($status), (int) $status)
+            ->withGatewayCode($this->gatewayCode($status));
     }
 
     /**
@@ -487,7 +533,13 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
      */
     protected function verifyFailed(int|string|null $status) : never
     {
-        throw new InvalidPaymentException($this->translateStatus($status), (int) $status)->withGatewayCode($status);
+        throw new InvalidPaymentException($this->translateStatus($status), (int) $status)
+            ->withGatewayCode($this->gatewayCode($status));
+    }
+
+    private function gatewayCode(int|string|null $status): int|null
+    {
+        return isset(self::STATUSES[$status ?? '']) ? (int) $status : null;
     }
 
     /**
@@ -495,48 +547,6 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
      */
     protected function translateStatus(int|string|null $status) : string
     {
-        $translations = [
-            400 => 'bad request',
-            401 => 'unauthorized. probably wrong or unsent header(s)',
-            471 => 'identity not trusted to proceed',
-            472 => 'no records found',
-            473 => 'invalid merchant username or password',
-            474 => 'invalid incoming request machine ip. check response body to see your actual public IP address',
-            475 => 'invoice identifier is not a number',
-            476 => 'request amount is not a number',
-            477 => 'request local date length is invalid',
-            478 => 'request local date is not in valid format',
-            479 => 'invalid service type id',
-            480 => 'invalid payer id',
-            481 => 'incorrect settlement description format',
-            482 => 'settlement slices does not match total amount',
-            483 => 'unregistered iban',
-            484 => 'internal error for other reasons',
-            485 => 'invalid local date',
-            486 => 'amount not in range',
-            487 => 'service not found or not available for merchant',
-            488 => 'invalid default callback',
-            489 => 'duplicate local invoice id',
-            490 => 'merchant disabled or misconfigured',
-            491 => 'too many settlement destinations',
-            492 => 'unprocessable request',
-            493 => 'error processing special request for other reasons like business restrictions',
-            494 => 'invalid payment_id for governmental payment',
-            495 => 'invalid referenceId in additionalData',
-            496 => 'invalid json in additionalData',
-            497 => 'invalid payment_id location',
-            571 => 'misconfiguration OR not yet processed',
-            572 => 'misconfiguration OR transaction status undetermined',
-            573 => 'misconfiguraed valid ips for configuration OR unable to request for verification due to an internal error',
-            574 => 'internal error in uthorization',
-            575 => 'no valid ibans found for merchant',
-            576 => 'internal error',
-            577 => 'internal error',
-            578 => 'no default sharing is defined for merchant',
-            579 => 'cant submit ibans with default sharing endpoint',
-            580 => 'error processing special request'
-        ];
-
-        return $translations[(int) $status] ?? 'خطای ناشناخته ای رخ داده است.';
+        return self::STATUSES[(int) $status] ?? 'خطای ناشناخته ای رخ داده است.';
     }
 }

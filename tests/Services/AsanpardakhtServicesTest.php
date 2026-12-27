@@ -184,4 +184,25 @@ class AsanpardakhtServicesTest extends ServiceTestCase
 
         $this->assertStringEndsWith('localInvoiceId=66', $this->sentUrl());
     }
+
+    public function testOnlyAStatusOfTheGuideIsACodeOfTheGateway(): void
+    {
+        foreach ([[471, 471], [403, null]] as [$status, $code]) {
+            foreach (['verify', 'refund'] as $step) {
+                $payment = $this->payment([$this->answer('', $status)])->referenceId(777);
+                $exception = $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
+
+                $this->assertSame($status, $exception->getCode());
+                $this->assertSame($code, $exception->getGatewayCode());
+            }
+        }
+    }
+
+    public function testVerifyNeedsTheAmountOfThePayment(): void
+    {
+        $payment = $this->payment([$this->answer(array_diff_key(self::TRANSACTION, ['amount' => 1]))]);
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->verify());
+        $this->assertCount(1, $this->sent);
+    }
 }
