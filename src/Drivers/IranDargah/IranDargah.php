@@ -32,8 +32,10 @@ class IranDargah extends Driver
 
     /**
      * The codes of a payment that is not known, or that went back to the payer.
+     *
+     * "Not found" (404) is none of them: a proxy, or an address that has moved, answers with it too.
      */
-    private const array PAYMENT_REFUSALS = [404, -11, -12, -20, -30];
+    private const array PAYMENT_REFUSALS = [-11, -12, -20, -30];
 
     /**
      * The codes of a payment that is still at the bank, and of a gateway that does not know.

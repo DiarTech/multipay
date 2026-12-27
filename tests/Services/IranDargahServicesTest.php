@@ -70,7 +70,7 @@ class IranDargahServicesTest extends ServiceTestCase
             'an amount it does not take' => ['purchase', -10, self::REFUSED],
             'a wrong merchant' => ['purchase', 403, self::PLAIN],
             'the money went back' => ['verify', -11, self::REFUSED],
-            'not found' => ['verify', 404, self::REFUSED],
+            'not found' => ['verify', 404, self::PLAIN],
             'a repeated transaction' => ['verify', -13, self::PLAIN],
             'still at the bank' => ['verify', 201, self::UNCLEAR],
             'unknown' => ['verify', -31, self::UNCLEAR],
@@ -175,10 +175,10 @@ class IranDargahServicesTest extends ServiceTestCase
         return [
             'invalid data' => ['purchase', -2, self::REFUSED],
             'a wrong token' => ['purchase', -51, self::PLAIN],
-            'not found' => ['verify', 404, self::REFUSED],
+            'not found' => ['verify', 404, self::PLAIN],
             'a wrong amount or authority' => ['verify', -19, self::PLAIN],
             'the bank is out of order' => ['verify', -23, self::UNCLEAR],
-            'an unknown payment' => ['inquiry', 404, self::REFUSED],
+            'an unknown payment' => ['inquiry', 404, self::PLAIN],
             'a refund it does not take' => ['refund', -2, self::PLAIN],
             'the refund service is out of order' => ['refund', 999, self::UNCLEAR],
         ];
