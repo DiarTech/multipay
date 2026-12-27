@@ -413,14 +413,18 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
     }
 
     /**
-     * Fail the verification, and give the money back when the gateway clearly did not accept it.
+     * Fail the verification, and give the money back when the gateway clearly did not accept it, unless the
+     * `reverseUnverified` setting is off.
      *
      * @throws InvalidPaymentException
      */
     private function notVerified(string $code, array $data): never
     {
-        $isGone = $code === self::REVERSED
-            || (!in_array($code, self::UNCLEAR_CODES, true) && $this->tryToReverse($data));
+        $isGone = $code === self::REVERSED || (
+            !in_array($code, self::UNCLEAR_CODES, true)
+            && ($this->settings->reverseUnverified ?? true)
+            && $this->tryToReverse($data)
+        );
 
         throw $this->failure(
             InvalidPaymentException::class,

@@ -132,6 +132,19 @@ class FanavacardServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAPaymentOfAnotherAmountIsNotGivenBackBySetting(): void
+    {
+        $payment = $this->payment(
+            [$this->answer(['Result' => 'erSucceed', 'Amount' => 9000])],
+            ['reverseMismatch' => false]
+        );
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(AmountMismatchException::class, $exception);
+        $this->assertSame(9000, $exception->getReceipt()->getFacts()->amount);
+        $this->assertCount(1, $this->sent);
+    }
+
     #[DataProvider('reversals')]
     public function testItReversesAPayment(string $result): void
     {

@@ -77,6 +77,7 @@ return [
             'currency' => IranCurrency::TOMAN,
             // false takes a callback without the `transactionAmount`, which the guide of the gateway does not have
             'requireCallbackAmount' => true,
+            'reverseMismatch' => true, // give a payment of another amount back by itself
         ],
         'atipay' => [
             'normalBaseUrl' => 'https://mipg.atipay.net',
@@ -106,6 +107,7 @@ return [
             'currency' => IranCurrency::TOMAN,
             'cumulativeDynamicPayStatus' => false,
             'autoSettle' => true, // false leaves the settlement to settle()
+            'reverseUnverified' => true, // give the money back when the gateway refuses to verify the payment
             'reverseUnsettled' => true, // give the money back when the gateway refuses to settle it
             // refuse a callback about another order than the one of the uuid of the invoice; it needs the invoice to
             // have the uuid it was purchased with
@@ -212,6 +214,8 @@ return [
             'merchantId' => '', // Set `00000000aaaabbbbcccc000000000000` for test environments (sandbox)
             'callbackUrl' => '',
             'currency' => IranCurrency::TOMAN, // Can be R, T (Rial, Toman)
+            // false refuses a paid amount above the one of the invoice, which may hold a fee the payer paid
+            'acceptHigherAmount' => true,
         ],
         'pasargad' => [
             'baseUrl' => 'https://pep.shaparak.ir/dorsa1',

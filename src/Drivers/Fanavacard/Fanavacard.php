@@ -128,6 +128,8 @@ class Fanavacard extends Driver implements Reversible
     /**
      * Verify payment
      *
+     * A payment of another amount is given back, unless the `reverseMismatch` setting is off.
+     *
      * @throws InvalidPaymentException
      */
     public function verify(): ReceiptInterface
@@ -178,9 +180,11 @@ class Fanavacard extends Driver implements Reversible
         }
 
         if ($amount != $response_data['Amount']) {
-            throw new AmountMismatchException($receipt, $this->isReversed($param)
-                ? 'مبلغ تراکنش برگشت داده شد'
-                : 'مبلغ تراکنش با مبلغ فاکتور مطابقت ندارد و برگشت آن تایید نشد');
+            throw new AmountMismatchException($receipt, match (true) {
+                !($this->settings->reverseMismatch ?? true) => 'مبلغ تراکنش با مبلغ فاکتور مطابقت ندارد',
+                $this->isReversed($param) => 'مبلغ تراکنش برگشت داده شد',
+                default => 'مبلغ تراکنش با مبلغ فاکتور مطابقت ندارد و برگشت آن تایید نشد',
+            });
         }
 
         return $receipt;

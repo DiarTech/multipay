@@ -9,12 +9,12 @@ use Shetabit\Multipay\Payment;
 
 class ParspalServicesTest extends ServiceTestCase
 {
-    private function payment(array $answer): Payment
+    private function payment(array $answer, array $settings = []): Payment
     {
         return $this->paymentWith(
             'parspal',
             [$this->answer($answer)],
-            ['cachePath' => sys_get_temp_dir().'/multipay-parspal'],
+            ['cachePath' => sys_get_temp_dir().'/multipay-parspal'] + $settings,
             ['status' => '100', 'receipt_number' => 'receipt-1']
         )->amount(1000)->transactionId('payment-1');
     }
@@ -59,12 +59,45 @@ class ParspalServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testAHigherAmountCanBeRefused(): void
+    {
+        $settings = ['acceptHigherAmount' => false];
+        $answer = ['status' => 'SUCCESSFUL', 'id' => '1'];
+
+        $this->assertSame(
+            'receipt-1',
+            $this->payment($answer + ['paid_amount' => '10,000'], $settings)->verify()->getReferenceId()
+        );
+
+        foreach ([10100, 9000] as $paid) {
+            $payment = $this->payment($answer + ['paid_amount' => $paid], $settings);
+
+            $this->assertInstanceOf(
+                AmountMismatchException::class,
+                $this->assertFails(self::PLAIN, static fn () => $payment->verify())
+            );
+        }
+    }
+
     #[DataProvider('failures')]
     public function testItSortsAFailure(string $step, array $answer, string $kind): void
     {
         $payment = $this->payment($answer);
 
         $this->assertFails($kind, static fn () => $payment->{$step}());
+    }
+
+    public function testAFailureKeepsTheCodeOfTheGateway(): void
+    {
+        $payment = $this->payment(['error_code' => 'INVALID_AMOUNT']);
+        $exception = $this->assertFails(self::REFUSED, static fn () => $payment->purchase());
+
+        $this->assertSame('INVALID_AMOUNT', $exception->getGatewayCode());
+
+        $payment = $this->payment(['message' => 'no code']);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->purchase());
+
+        $this->assertNull($exception->getGatewayCode());
     }
 
     public static function failures(): array

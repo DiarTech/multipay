@@ -222,6 +222,20 @@ class BehpardakhtServicesTest extends ServiceTestCase
         ];
     }
 
+    #[DataProvider('unverifiedPayments')]
+    public function testAnUnverifiedPaymentIsNotGivenBackBySetting(string $code, string $kind): void
+    {
+        $payment = $this->payment([$code], ['reverseUnverified' => false])->transactionId('ref-1');
+
+        $this->assertFails($kind, static fn () => $payment->verify());
+        $this->assertSame(['Verify'], $this->calls());
+    }
+
+    public static function unverifiedPayments(): array
+    {
+        return ['not paid' => ['17', self::REFUSED], 'an unknown code' => ['777', self::PLAIN]];
+    }
+
     public function testAVerificationWithoutAnAnswerIsUnclear(): void
     {
         $payment = $this->payment([$this->noAnswer()])->transactionId('ref-1');

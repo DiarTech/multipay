@@ -193,12 +193,28 @@ class Parspal extends Driver
 
         $paid = is_string($paid) ? str_replace(',', '', trim($paid)) : $paid;
 
-        // the payer may have paid a fee on top of the amount
-        if ($paid !== null && $paid !== '' && (!is_numeric($paid) || (float) $paid <= $data['amount'] - 1)) {
+        if ($paid !== null && $paid !== '' && !$this->isPaid($paid, $data['amount'])) {
             throw new AmountMismatchException($receipt);
         }
 
         return $receipt;
+    }
+
+    /**
+     * Whether the paid amount covers the one of the invoice.
+     *
+     * The gateway compares the amount as well. A higher one may hold a fee the payer paid, which no document tells: the
+     * `acceptHigherAmount` setting refuses it when it is off.
+     */
+    private function isPaid(mixed $paid, int|float $amount): bool
+    {
+        if (!is_numeric($paid)) {
+            return false;
+        }
+
+        $difference = (float) $paid - $amount;
+
+        return $difference > -1 && ($difference < 1 || ($this->settings->acceptHigherAmount ?? true));
     }
 
     /**
