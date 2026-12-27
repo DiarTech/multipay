@@ -125,7 +125,7 @@ class NextpayTest extends DriverTestCase
 
         $invoice = (new Invoice)->transactionId('transaction-1');
         $driver = $this->driver(['merchantId' => 'nextpay-key'], $invoice);
-        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 0, 'Shaparak_Ref_Id' => 'shaparak-1'])]);
+        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 0, 'amount' => 1000, 'Shaparak_Ref_Id' => 'shaparak-1'])]);
 
         $receipt = $driver->amount(1000)->verify();
 
@@ -144,7 +144,7 @@ class NextpayTest extends DriverTestCase
         $this->fakeRequest(['trans_id' => 'transaction-from-callback']);
 
         $driver = $this->driver();
-        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 0, 'Shaparak_Ref_Id' => 'shaparak-1'])]);
+        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 0, 'amount' => 1000, 'Shaparak_Ref_Id' => 'shaparak-1'])]);
 
         $driver->amount(1000)->verify();
 

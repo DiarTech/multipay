@@ -178,7 +178,7 @@ class Nextpay extends Driver implements Reversible
         ));
         $code = $body['code'] ?? '';
 
-        if ($code != 0) {
+        if (!is_scalar($code) || (string) $code !== '0') {
             throw $this->failure(
                 InvalidPaymentException::class,
                 $this->translateStatusCode($code),
@@ -188,18 +188,33 @@ class Nextpay extends Driver implements Reversible
             );
         }
 
+        $orderId = $this->invoice->getDetail('purchaseOrderId');
+        $answeredOrderId = $body['order_id'] ?? null;
+
+        if (!is_numeric($body['amount'] ?? null) || ($orderId !== null && !$this->isId($answeredOrderId))) {
+            throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ یا شماره سفارش پرداخت را اعلام نکرد.');
+        }
+
+        if ($orderId !== null && (string) $answeredOrderId !== (string) $orderId) {
+            throw new InvalidPaymentException('پاسخ درگاه درباره‌ی این پرداخت نیست.');
+        }
+
         $referenceNumber = $body['Shaparak_Ref_Id'] ?? null;
 
-        return $this->createReceipt(
+        $receipt = $this->createReceipt(
             is_scalar($referenceNumber) && (string) $referenceNumber !== '' ? $referenceNumber : (string) $transactionId
         )
             ->detail($body)
             ->withFacts(PaymentFacts::read(
                 // the gateway tells its amounts in toman
-                amount: is_numeric($body['amount'] ?? null) ? $body['amount'] * 10 : null,
+                amount: $body['amount'] * 10,
                 referenceNumber: $referenceNumber,
                 cardNumber: $body['card_holder'] ?? null,
             ));
+
+        $this->requireInvoiceAmount($receipt, sent: $data['amount'] * 10);
+
+        return $receipt;
     }
 
     /**

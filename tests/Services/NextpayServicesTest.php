@@ -87,7 +87,10 @@ class NextpayServicesTest extends ServiceTestCase
 
     public function testVerifySendsTheOrderIdOfThePurchaseAndNotTheOneOfTheBrowser(): void
     {
-        $answers = [$this->answer(['code' => -1, 'trans_id' => 'trans-1']), $this->answer(['code' => 0])];
+        $answers = [
+            $this->answer(['code' => -1, 'trans_id' => 'trans-1']),
+            $this->answer(['code' => 0, 'amount' => 1000, 'order_id' => '1234']),
+        ];
         $payment = $this->paymentWith('nextpay', $answers, [], ['order_id' => 'another', 'trans_id' => 'trans-1']);
 
         $payment->purchase(new Invoice()->uuid('1234')->amount(1000));
@@ -96,5 +99,26 @@ class NextpayServicesTest extends ServiceTestCase
         parse_str((string) $this->sent[1]['request']->getBody(), $form);
 
         $this->assertSame('1234', $form['order_id']);
+    }
+
+    #[DataProvider('answersToCompare')]
+    public function testVerifyComparesTheAnswerWithTheOrder(array $answer, string $kind): void
+    {
+        $payment = $this->paymentWith('nextpay', [$this->answer($answer)], [], ['trans_id' => 'trans-1'])
+            ->detail('purchaseOrderId', '1234')
+            ->amount(1000);
+
+        $this->assertFails($kind, static fn () => $payment->verify());
+    }
+
+    public static function answersToCompare(): array
+    {
+        return [
+            'another order' => [['code' => 0, 'amount' => 1000, 'order_id' => '99'], self::PLAIN],
+            'another amount' => [['code' => 0, 'amount' => 10, 'order_id' => '1234'], self::PLAIN],
+            'no amount' => [['code' => 0, 'order_id' => '1234'], self::UNCLEAR],
+            'no order' => [['code' => 0, 'amount' => 1000], self::UNCLEAR],
+            'no code' => [['code' => false, 'amount' => 1000, 'order_id' => '1234'], self::PLAIN],
+        ];
     }
 }
