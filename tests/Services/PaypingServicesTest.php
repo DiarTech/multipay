@@ -65,6 +65,7 @@ class PaypingServicesTest extends ServiceTestCase
         return [
             'only a message' => [['message' => 'x'], self::UNCLEAR],
             'only an amount' => [['amount' => 1000], self::UNCLEAR],
+            'the code of something else' => [['code' => 200, 'message' => 'x'], self::UNCLEAR],
             'another reference id' => [['paymentRefId' => 112, 'code' => 'code-1', 'amount' => 1000], self::PLAIN],
             'another code' => [['paymentRefId' => 111, 'code' => 'code-2', 'amount' => 1000], self::PLAIN],
         ];
@@ -82,7 +83,12 @@ class PaypingServicesTest extends ServiceTestCase
 
     public function testTheReceiptNamesThePayment(): void
     {
-        $receipt = $this->paid(['paymentRefId' => 111, 'code' => 'code-1', 'clientRefId' => 'order-1'])->verify();
+        $receipt = $this->paid([
+            'paymentRefId' => 111,
+            'code' => 'code-1',
+            'amount' => 1000,
+            'clientRefId' => 'order-1',
+        ])->verify();
 
         $this->assertSame('code-1', $receipt->getDetail('code'));
         $this->assertSame('order-1', $receipt->getDetail('clientRefId'));
@@ -107,14 +113,34 @@ class PaypingServicesTest extends ServiceTestCase
         ];
     }
 
+    public function testVerifyNeedsTheAmountOfThePayment(): void
+    {
+        $payment = $this->paid(['paymentRefId' => 111, 'code' => 'code-1']);
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->verify());
+    }
+
     public function testAPaymentIsVerifiedOnce(): void
     {
-        $payment = $this->paid(self::error(110), 409);
+        $paid = ['Amount' => 1000, 'PaymentRefId' => 111, 'Code' => 'code-1'];
 
-        $this->assertInstanceOf(
-            PreviouslyVerifiedException::class,
-            $this->assertFails(self::PLAIN, static fn () => $payment->verify())
-        );
+        foreach ([[[], null], [$paid, 10000], [['PaymentRefId' => 112] + $paid, null]] as [$message, $amount]) {
+            $payment = $this->paid(['metaData' => ['code' => 110, 'message' => $message]], 409);
+            $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+            $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+            $this->assertSame(110, $exception->getGatewayCode());
+            $this->assertSame($amount, $exception->getReceipt()?->getFacts()->amount);
+        }
+    }
+
+    public function testTheHttpStatusIsNoCodeOfTheGateway(): void
+    {
+        $payment = $this->paid(['message' => 'Forbidden'], 403);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertSame(403, $exception->getCode());
+        $this->assertNull($exception->getGatewayCode());
     }
 
     #[DataProvider('states')]

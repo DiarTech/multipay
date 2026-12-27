@@ -199,7 +199,7 @@ class PaypingTest extends DriverTestCase
         $this->fakeRequest(['data' => $this->callbackData()]);
 
         $driver = $this->driver(['currency' => IranCurrency::RIAL], $this->paidInvoice(10000));
-        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 'payment-1'])]);
+        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 'payment-1', 'amount' => 1000])]);
 
         $driver->verify();
 
@@ -212,7 +212,7 @@ class PaypingTest extends DriverTestCase
         $this->fakeRequest($callback);
 
         $driver = $this->driver([], $this->paidInvoice());
-        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 'payment-1'])]);
+        $this->fakeHttp($driver, [$this->jsonResponse(['code' => 'payment-1', 'amount' => 1000])]);
 
         $this->assertSame((string) $referenceId, $driver->verify()->getReferenceId());
         $this->assertSame($referenceId, $this->requestJson()['paymentRefId']);

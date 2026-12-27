@@ -225,7 +225,7 @@ class Payping extends Driver implements Inquirable, Reversible
             $code = $this->errorCode($body);
 
             if (in_array($code, self::VERIFIED_CODES, true)) {
-                throw new PreviouslyVerifiedException('تراکنش قبلاً وریفای شده است', $code);
+                throw $this->verifiedPreviously($code, $body, $refId, $paymentCode);
             }
 
             throw $this->failureOf(
@@ -244,27 +244,62 @@ class Payping extends Driver implements Inquirable, Reversible
             'درگاه پاسخ روشنی به درخواست تایید تراکنش نداد.'
         );
 
-        $receipt = $this->createReceipt($refId);
-
-        $receipt->detail([
-            'cardNumber' => $this->extractResponseValue($body, 'cardNumber'),
-            'code' => $this->extractResponseValue($body, 'code'),
-            'clientRefId' => $this->extractResponseValue($body, 'clientRefId'),
-        ]);
-
-        $receipt->withFacts(PaymentFacts::read(
-            amount: $this->rials($this->extractResponseValue($body, 'amount')),
-            referenceNumber: $refId,
-            cardNumber: $this->extractResponseValue($body, 'cardNumber'),
-            cardHash: $this->extractResponseValue($body, 'cardHashPan'),
-            fee: $this->rials($this->extractResponseValue($body, 'businessWage')),
-            paidAt: $this->utc($this->extractResponseValue($body, 'payedDate')),
-        ));
+        $receipt = $this->receiptOf($body, $refId);
 
         // the document asks the merchant to compare the amount of a verified payment
+        if ($receipt->getFacts()->amount === null) {
+            throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ تراکنش را اعلام نکرد.');
+        }
+
         $this->requireInvoiceAmount($receipt);
 
         return $receipt;
+    }
+
+    /**
+     * The receipt of the payment the gateway tells about.
+     */
+    private function receiptOf(array $payment, string|int $refId) : Receipt
+    {
+        return $this->createReceipt($refId)->detail([
+            'cardNumber' => $this->extractResponseValue($payment, 'cardNumber'),
+            'code' => $this->extractResponseValue($payment, 'code'),
+            'clientRefId' => $this->extractResponseValue($payment, 'clientRefId'),
+        ])->withFacts(PaymentFacts::read(
+            amount: $this->rials($this->extractResponseValue($payment, 'amount')),
+            referenceNumber: $refId,
+            cardNumber: $this->extractResponseValue($payment, 'cardNumber'),
+            cardHash: $this->extractResponseValue($payment, 'cardHashPan'),
+            fee: $this->rials($this->extractResponseValue($payment, 'businessWage')),
+            paidAt: $this->utc($this->extractResponseValue($payment, 'payedDate')),
+        ));
+    }
+
+    /**
+     * The exception for a payment that was verified before, with its receipt when the answer names the payment.
+     */
+    private function verifiedPreviously(
+        int $code,
+        array $body,
+        string|int $refId,
+        string|int $paymentCode
+    ) : PreviouslyVerifiedException {
+        $exception = new PreviouslyVerifiedException('تراکنش قبلاً وریفای شده است', $code)->withGatewayCode($code);
+        $payment = $this->extractResponseValue($this->extractResponseValue($body, 'metaData'), 'message');
+
+        try {
+            $this->requireAnswerAbout(
+                is_array($payment) ? $payment : [],
+                $refId,
+                $paymentCode,
+                InvalidPaymentException::class,
+                ''
+            );
+        } catch (InvalidPaymentException) {
+            return $exception;
+        }
+
+        return $exception->withReceipt($this->receiptOf($payment, $refId));
     }
 
     /**
@@ -385,6 +420,8 @@ class Payping extends Driver implements Inquirable, Reversible
         string $message
     ) : void {
         $isNamed = false;
+        // an answer without it is none of the gateway, whose errors have a code of their own
+        $hasRefId = $this->isId($this->extractResponseValue($body, 'paymentRefId'));
 
         foreach (['paymentRefId' => $refId, 'code' => $paymentCode] as $field => $expected) {
             $value = $this->extractResponseValue($body, $field);
@@ -394,7 +431,9 @@ class Payping extends Driver implements Inquirable, Reversible
             }
 
             if ((string) $value !== (string) $expected) {
-                throw new $exception('پاسخ درگاه درباره‌ی این پرداخت نیست.');
+                throw $hasRefId
+                    ? new $exception('پاسخ درگاه درباره‌ی این پرداخت نیست.')
+                    : $this->unclear($exception, $message);
             }
 
             $isNamed = true;
@@ -418,14 +457,20 @@ class Payping extends Driver implements Inquirable, Reversible
         array $refusals
     ) : PurchaseFailedException|InvalidPaymentException {
         $code = $this->errorCode($body);
+        $message = $this->errorMessage($body, $statusCode);
+
+        // 202 and 502 ask to send the request again
+        if ($code === null && in_array($statusCode, [202, 502], true)) {
+            return $this->unclear($exception, $message, $statusCode);
+        }
 
         return $this->failure(
             $exception,
-            $this->errorMessage($body, $statusCode),
-            $code ?? $statusCode,
-            $code === null ? [] : $refusals,
-            // 202 and 502 ask to send the request again
-            [...self::UNCLEAR_CODES, ...($code === null ? [202, 502] : [])]
+            $message,
+            $code,
+            $refusals,
+            self::UNCLEAR_CODES,
+            $code ?? $statusCode
         );
     }
 
