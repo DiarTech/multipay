@@ -442,7 +442,7 @@ class Digipay extends Driver implements Settleable, Refundable
 
         $answer = $this->call(self::REFUNDS_REQUEST, [
             'providerId' => $key,
-            'amount' => $this->convertAmountToRial($amount),
+            'amount' => (int) round((float) $this->convertAmountToRial($amount)),
             'saleTrackingCode' => $saleTrackingCode,
         ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class, $this->refundType());
 

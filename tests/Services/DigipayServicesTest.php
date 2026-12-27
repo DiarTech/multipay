@@ -155,6 +155,13 @@ class DigipayServicesTest extends ServiceTestCase
         $this->assertStringEndsWith('/digipay/api/refunds?type=5', $this->sentUrl(1));
     }
 
+    public function testTheAmountOfARefundIsAWholeNumberOfRials(): void
+    {
+        $this->payment([$this->resultOf(0, 200)])->referenceId('track-1')->detail('refundKey', 'key-1')->refund(70000 * 1.1);
+
+        $this->assertSame(770000, $this->sentJson(1)['amount']);
+    }
+
     #[DataProvider('keysOfThePurchase')]
     public function testARefundDoesNotTakeTheIdOfThePurchase(array $details): void
     {

@@ -6,7 +6,9 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Payment;
 
 class AqayepardakhtServicesTest extends ServiceTestCase
@@ -111,5 +113,16 @@ class AqayepardakhtServicesTest extends ServiceTestCase
         $payment = $this->payment($this->code(-15));
 
         $this->assertFails(self::REFUSED, static fn () => $payment->purchase());
+    }
+
+    public function testAPriceIsSentWithoutTheNoiseOfAFloat(): void
+    {
+        $payment = $this->paymentWith('aqayepardakht', [
+            $this->answer(['status' => 'success', 'transid' => 'trans-1']),
+        ], ['currency' => IranCurrency::RIAL]);
+        $payment->purchase(new Invoice()->amount(700000 * 1.1));
+
+        $this->assertEquals(77000, $this->sentJson()['amount']);
+        $this->assertStringNotContainsString('0000001', (string) $this->sent[0]['request']->getBody());
     }
 }

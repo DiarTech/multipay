@@ -68,7 +68,15 @@ trait HasIranCurrency
      */
     protected function convertAmountToRial(int|float $price): int|float
     {
-        return $price * $this->settings->currency->ratio();
+        return $this->withoutNoise($price * $this->settings->currency->ratio());
+    }
+
+    /**
+     * A price like 700000 * 1.1 is a hair above its whole number, which no gateway has to see.
+     */
+    private function withoutNoise(int|float $amount): int|float
+    {
+        return is_float($amount) ? round($amount, 4) : $amount;
     }
 
     /**
@@ -76,7 +84,7 @@ trait HasIranCurrency
      */
     protected function convertAmountToToman(int|float $price): int|float
     {
-        return $this->convertAmountToRial($price) / 10;
+        return $this->withoutNoise($this->convertAmountToRial($price) / 10);
     }
 
     /**
@@ -84,7 +92,6 @@ trait HasIranCurrency
      */
     protected function convertAmountToWholeTomans(int|float $price): int
     {
-        // a price like 700000 * 1.1 is a hair above its whole number, which is no part of a toman
-        return (int) ceil(round($this->convertAmountToToman($price), 4));
+        return (int) ceil($this->convertAmountToToman($price));
     }
 }
