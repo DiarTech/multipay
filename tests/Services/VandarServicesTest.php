@@ -160,7 +160,8 @@ class VandarServicesTest extends ServiceTestCase
     {
         return [
             'not enough money' => [['status' => 0, 'code' => 'refund_insufficient_balance'], 422, self::REFUSED],
-            'an expired token' => [['error' => 'Unauthenticated.'], 401, self::REFUSED],
+            'an expired token' => [['error' => 'Unauthenticated.'], 401, self::PLAIN],
+            'a proxy' => [['message' => 'Forbidden'], 403, self::PLAIN],
             'a broken service' => [['status' => 0, 'code' => 'refund_service_error'], 422, self::UNCLEAR],
             'an unknown error' => [['status' => 0, 'error' => 'What?'], 422, self::PLAIN],
             'accepted without an id' => [['status' => 1], 200, self::UNCLEAR],

@@ -51,7 +51,8 @@ class Vandar extends Driver implements Inquirable, Refundable
     ];
 
     /**
-     * The codes of a refund that was not accepted, and the http statuses of a request that was not let in.
+     * The codes of a refund that was not accepted. An http status alone is none of them: a proxy can answer with one
+     * after the gateway took the refund.
      */
     private const array REFUND_REFUSALS = [
         'refund_amount_below_minimum',
@@ -63,9 +64,6 @@ class Vandar extends Driver implements Inquirable, Refundable
         'not_enough_resource',
         'refund_validation_failed',
         'refund_transaction_not_found',
-        400,
-        401,
-        403,
     ];
 
     /**
