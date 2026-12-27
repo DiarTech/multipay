@@ -91,7 +91,7 @@ class Nextpay extends Driver implements Reversible
         $data = [
             'api_key' => $this->settings->merchantId,
             'order_id' => $orderId,
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'amount' => $this->wholeTomans(),
             'callback_uri' => $this->settings->callbackUrl,
         ];
 
@@ -127,7 +127,7 @@ class Nextpay extends Driver implements Reversible
         ));
         $code = $body['code'] ?? '';
 
-        if ($code != -1 || empty($body['trans_id'])) {
+        if (!$this->isCode($code, -1) || empty($body['trans_id'])) {
             throw $this->failure(
                 PurchaseFailedException::class,
                 $this->translateStatusCode($code),
@@ -166,7 +166,7 @@ class Nextpay extends Driver implements Reversible
         $data = [
             'api_key' => $this->settings->merchantId,
             'order_id' => $this->invoice->getDetail('purchaseOrderId') ?? $this->getRequest()->input('order_id'),
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'amount' => $this->wholeTomans(),
             'trans_id' => $transactionId,
         ];
 
@@ -178,7 +178,7 @@ class Nextpay extends Driver implements Reversible
         ));
         $code = $body['code'] ?? '';
 
-        if (!is_scalar($code) || (string) $code !== '0') {
+        if (!$this->isCode($code, 0)) {
             throw $this->failure(
                 InvalidPaymentException::class,
                 $this->translateStatusCode($code),
@@ -188,16 +188,7 @@ class Nextpay extends Driver implements Reversible
             );
         }
 
-        $orderId = $this->invoice->getDetail('purchaseOrderId');
-        $answeredOrderId = $body['order_id'] ?? null;
-
-        if (!is_numeric($body['amount'] ?? null) || ($orderId !== null && !$this->isId($answeredOrderId))) {
-            throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ یا شماره سفارش پرداخت را اعلام نکرد.');
-        }
-
-        if ($orderId !== null && (string) $answeredOrderId !== (string) $orderId) {
-            throw new InvalidPaymentException('پاسخ درگاه درباره‌ی این پرداخت نیست.');
-        }
+        $this->requireOwnOrder($body, InvalidPaymentException::class);
 
         $referenceNumber = $body['Shaparak_Ref_Id'] ?? null;
 
@@ -207,10 +198,14 @@ class Nextpay extends Driver implements Reversible
             ->detail($body)
             ->withFacts(PaymentFacts::read(
                 // the gateway tells its amounts in toman
-                amount: $body['amount'] * 10,
+                amount: is_numeric($body['amount'] ?? null) ? $body['amount'] * 10 : null,
                 referenceNumber: $referenceNumber,
                 cardNumber: $body['card_holder'] ?? null,
             ));
+
+        if ($receipt->getFacts()->amount === null) {
+            throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ پرداخت را اعلام نکرد.');
+        }
 
         $this->requireInvoiceAmount($receipt, sent: $data['amount'] * 10);
 
@@ -231,12 +226,12 @@ class Nextpay extends Driver implements Reversible
         $body = $this->fields($this->ask('POST', $this->buildUrl(self::VERIFICATION_URL), ['form_params' => [
             'api_key' => $this->settings->merchantId,
             'trans_id' => $transactionId,
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'amount' => $this->wholeTomans(),
             'refund_request' => 'yes_money_back',
         ]], InvalidRefundException::class));
         $code = $body['code'] ?? '';
 
-        if ($code != self::REVERSED) {
+        if (!$this->isCode($code, self::REVERSED)) {
             throw $this->failure(
                 InvalidRefundException::class,
                 $this->translateStatusCode($code),
@@ -246,7 +241,46 @@ class Nextpay extends Driver implements Reversible
             );
         }
 
+        $this->requireOwnOrder($body, InvalidRefundException::class);
+
         return $this->createReceipt($transactionId)->detail($body);
+    }
+
+    /**
+     * Refuse an answer about another order than the one of the purchase, when the invoice kept its number.
+     *
+     * @param class-string<InvalidPaymentException> $exception what the step throws
+     *
+     * @throws InvalidPaymentException
+     */
+    private function requireOwnOrder(array $body, string $exception): void
+    {
+        $orderId = $this->invoice->getDetail('purchaseOrderId');
+
+        if ($orderId === null) {
+            return;
+        }
+
+        if (!$this->isId($body['order_id'] ?? null)) {
+            throw $this->unclear($exception, 'درگاه شماره سفارش پرداخت را اعلام نکرد.');
+        }
+
+        if ((string) $body['order_id'] !== (string) $orderId) {
+            throw new $exception('پاسخ درگاه درباره‌ی این پرداخت نیست.');
+        }
+    }
+
+    private function isCode(mixed $code, int $expected): bool
+    {
+        return !is_bool($code) && is_scalar($code) && (string) $code === (string) $expected;
+    }
+
+    /**
+     * The amount of the invoice in tomans, of which the gateway takes whole ones.
+     */
+    private function wholeTomans(): int
+    {
+        return (int) ceil($this->convertAmountToToman($this->invoice->getAmount()));
     }
 
     /**

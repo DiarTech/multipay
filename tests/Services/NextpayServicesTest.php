@@ -3,6 +3,7 @@
 namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Shetabit\Multipay\Constants\IranCurrency;
 use Shetabit\Multipay\Invoice;
 
 class NextpayServicesTest extends ServiceTestCase
@@ -101,6 +102,42 @@ class NextpayServicesTest extends ServiceTestCase
         $this->assertSame('1234', $form['order_id']);
     }
 
+    public function testAReversalComparesTheAnswerWithTheOrder(): void
+    {
+        $answers = [
+            [['code' => true, 'order_id' => '1234'], self::PLAIN],
+            [['code' => -90, 'order_id' => '99'], self::PLAIN],
+            [['code' => -90], self::UNCLEAR],
+        ];
+
+        foreach ($answers as [$answer, $kind]) {
+            $payment = $this->paymentWith('nextpay', [$this->answer($answer)])
+                ->detail('purchaseOrderId', '1234')
+                ->amount(1000)
+                ->transactionId('trans-1');
+
+            $this->assertFails($kind, static fn () => $payment->reverse());
+        }
+    }
+
+    public function testTheGatewayGetsAndTellsWholeTomans(): void
+    {
+        $payment = $this->paymentWith('nextpay', [
+            $this->answer(['code' => -1, 'trans_id' => 'trans-1']),
+            $this->answer(['code' => 0, 'amount' => 1001, 'order_id' => '1234']),
+        ], ['currency' => IranCurrency::RIAL]);
+
+        $payment->purchase(new Invoice()->uuid('1234')->amount(10005));
+
+        $this->assertSame(10010, $payment->verify()->getFacts()->amount);
+
+        foreach ([0, 1] as $index) {
+            parse_str((string) $this->sent[$index]['request']->getBody(), $form);
+
+            $this->assertSame('1001', $form['amount']);
+        }
+    }
+
     #[DataProvider('answersToCompare')]
     public function testVerifyComparesTheAnswerWithTheOrder(array $answer, string $kind): void
     {
@@ -118,6 +155,7 @@ class NextpayServicesTest extends ServiceTestCase
             'another amount' => [['code' => 0, 'amount' => 10, 'order_id' => '1234'], self::PLAIN],
             'no amount' => [['code' => 0, 'order_id' => '1234'], self::UNCLEAR],
             'no order' => [['code' => 0, 'amount' => 1000], self::UNCLEAR],
+            'less than nothing' => [['code' => 0, 'amount' => -1000, 'order_id' => '1234'], self::UNCLEAR],
             'no code' => [['code' => false, 'amount' => 1000, 'order_id' => '1234'], self::PLAIN],
         ];
     }
