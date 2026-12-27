@@ -69,16 +69,32 @@ class TomanServicesTest extends ServiceTestCase
 
     public function testOnlyAnEmptyAnswerOrTheDealConfirmsAChange(): void
     {
-        $answers = ['{"message":"x"}', '{"trace_number":"trace-2"}', 'true', '"done"', 'Sign in', '<html></html>'];
+        $deal = static fn (string $state, string $subState, string $trace = 'trace-1'): string => json_encode(
+            ['trace_number' => $trace, 'state' => $state, 'sub_state' => $subState]
+        );
+        $changed = ['verify' => $deal('funded', 'init'), 'cancel' => $deal('failed', 'seller_rejected')];
+        $answers = [
+            '{"message":"x"}',
+            '{"trace_number":"trace-1","error":"not allowed"}',
+            '{"trace_number":"trace-1","state":"funded"}',
+            $deal('failed', 'expired'),
+            $deal('funded', 'new'),
+            $deal('funded', 'init', 'trace-2'),
+            $deal('failed', 'seller_rejected', 'trace-2'),
+            'true',
+            '"done"',
+            'Sign in',
+            '<html></html>',
+        ];
 
         foreach (['verify', 'cancel'] as $step) {
-            foreach ($answers as $body) {
+            foreach ([...$answers, $changed[$step === 'verify' ? 'cancel' : 'verify']] as $body) {
                 $payment = $this->payment($this->answer($body), ['state' => 'funded']);
 
                 $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
             }
 
-            foreach (['', '{}', '{"trace_number":"trace-1","state":"funded"}'] as $body) {
+            foreach (['', '{}', $changed[$step]] as $body) {
                 $receipt = $this->payment($this->answer($body), ['state' => 'funded'])->{$step}();
 
                 $this->assertSame('trace-1', $receipt->getReferenceId());

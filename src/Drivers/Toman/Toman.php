@@ -94,7 +94,12 @@ class Toman extends Driver implements Cancelable, Inquirable
         $transactionId = $this->requireTransactionId();
 
         // a verified deal is answered without a body, so only an error page or a broken body tells of a failure
-        $this->change($transactionId, 'verify', 'پاسخ درگاه به درخواست تایید پرداخت روشن نیست');
+        $this->change(
+            $transactionId,
+            'verify',
+            'پاسخ درگاه به درخواست تایید پرداخت روشن نیست',
+            [PaymentStatus::VERIFIED, PaymentStatus::SETTLED]
+        );
 
         return $this->createReceipt($transactionId);
     }
@@ -143,7 +148,7 @@ class Toman extends Driver implements Cancelable, Inquirable
     {
         $transactionId = $this->requireTransactionId();
 
-        $this->change($transactionId, 'reject', 'لغو پرداخت انجام نشد');
+        $this->change($transactionId, 'reject', 'لغو پرداخت انجام نشد', [PaymentStatus::CANCELED]);
 
         return $this->createReceipt($transactionId);
     }
@@ -161,9 +166,11 @@ class Toman extends Driver implements Cancelable, Inquirable
     /**
      * Change the state of the deal, which the gateway answers without a body.
      *
+     * @param list<PaymentStatus> $expected what a deal in the answer has to be afterwards
+     *
      * @throws InvalidPaymentException
      */
-    private function change(string $transactionId, string $action, string $failureMessage): void
+    private function change(string $transactionId, string $action, string $failureMessage, array $expected): void
     {
         $response = $this->send(
             'PATCH',
@@ -181,9 +188,11 @@ class Toman extends Driver implements Cancelable, Inquirable
         // the document of the older version, which the default settings have, is gone: it may answer with the deal
         $isTheDeal = is_array($answer) && $this->isId($answer['trace_number'] ?? null)
             && (string) $answer['trace_number'] === $transactionId;
+        $isChanged = $isTheDeal && isset($answer['state'], $answer['sub_state'])
+            && in_array($this->statusOf($answer), $expected, true);
 
         // anything else with the status of a success is the answer of something else, like a proxy
-        if (!$isEmpty && !$isTheDeal) {
+        if (!$isEmpty && !$isChanged) {
             throw $this->unclear(InvalidPaymentException::class, $failureMessage);
         }
     }
