@@ -4,6 +4,7 @@ namespace Shetabit\Multipay\Tests\Services;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
 use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Payment;
@@ -25,6 +26,8 @@ class PaypingServicesTest extends ServiceTestCase
     public function testVerifyTellsTheFactsOfThePaymentInRials(): void
     {
         $facts = $this->paid([
+            'paymentRefId' => 111,
+            'code' => 'code-1',
             'amount' => 1000,
             'cardNumber' => '603799******1234',
             'cardHashPan' => 'ABC',
@@ -45,6 +48,44 @@ class PaypingServicesTest extends ServiceTestCase
 
         $this->assertFails(self::PLAIN, static fn () => $payment->verify());
         $this->assertSame([], $this->sent);
+    }
+
+    #[DataProvider('answersThatNameNoPayment')]
+    public function testAnAnswerThatDoesNotNameThePaymentIsNoSuccess(array $answer, string $kind): void
+    {
+        foreach (['verify', 'reverse'] as $step) {
+            $payment = $this->paid($answer);
+
+            $this->assertFails($kind, static fn () => $payment->{$step}());
+        }
+    }
+
+    public static function answersThatNameNoPayment(): array
+    {
+        return [
+            'only a message' => [['message' => 'x'], self::UNCLEAR],
+            'only an amount' => [['amount' => 1000], self::UNCLEAR],
+            'another reference id' => [['paymentRefId' => 112, 'code' => 'code-1', 'amount' => 1000], self::PLAIN],
+            'another code' => [['paymentRefId' => 111, 'code' => 'code-2', 'amount' => 1000], self::PLAIN],
+        ];
+    }
+
+    public function testVerifyRefusesAnotherAmount(): void
+    {
+        $payment = $this->paid(['PaymentRefId' => 111, 'Code' => 'code-1', 'Amount' => 900]);
+
+        $this->assertInstanceOf(
+            AmountMismatchException::class,
+            $this->assertFails(self::PLAIN, static fn () => $payment->verify())
+        );
+    }
+
+    public function testTheReceiptNamesThePayment(): void
+    {
+        $receipt = $this->paid(['paymentRefId' => 111, 'code' => 'code-1', 'clientRefId' => 'order-1'])->verify();
+
+        $this->assertSame('code-1', $receipt->getDetail('code'));
+        $this->assertSame('order-1', $receipt->getDetail('clientRefId'));
     }
 
     #[DataProvider('verificationErrors')]
@@ -111,7 +152,12 @@ class PaypingServicesTest extends ServiceTestCase
 
     public function testItReversesAPayment(): void
     {
-        $payment = $this->paid(['amount' => 1000, 'reversedDate' => '2026-12-26T15:00:00']);
+        $payment = $this->paid([
+            'amount' => 1000,
+            'paymentRefId' => 111,
+            'code' => 'code-1',
+            'reversedDate' => '2026-12-26T15:00:00',
+        ]);
 
         $this->assertSame('111', $payment->reverse()->getReferenceId());
         $this->assertSame(['paymentRefId' => 111, 'paymentCode' => 'code-1'], $this->sentJson());

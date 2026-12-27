@@ -236,17 +236,23 @@ class Payping extends Driver implements Inquirable, Reversible
             );
         }
 
-        if ($body === []) {
-            $this->notVerified('درگاه پاسخ روشنی به درخواست تایید تراکنش نداد.', $statusCode);
-        }
+        $this->requireAnswerAbout(
+            $body,
+            $refId,
+            $paymentCode,
+            InvalidPaymentException::class,
+            'درگاه پاسخ روشنی به درخواست تایید تراکنش نداد.'
+        );
 
         $receipt = $this->createReceipt($refId);
 
         $receipt->detail([
             'cardNumber' => $this->extractResponseValue($body, 'cardNumber'),
+            'code' => $this->extractResponseValue($body, 'code'),
+            'clientRefId' => $this->extractResponseValue($body, 'clientRefId'),
         ]);
 
-        return $receipt->withFacts(PaymentFacts::read(
+        $receipt->withFacts(PaymentFacts::read(
             amount: $this->rials($this->extractResponseValue($body, 'amount')),
             referenceNumber: $refId,
             cardNumber: $this->extractResponseValue($body, 'cardNumber'),
@@ -254,6 +260,11 @@ class Payping extends Driver implements Inquirable, Reversible
             fee: $this->rials($this->extractResponseValue($body, 'businessWage')),
             paidAt: $this->utc($this->extractResponseValue($body, 'payedDate')),
         ));
+
+        // the document asks the merchant to compare the amount of a verified payment
+        $this->requireInvoiceAmount($receipt);
+
+        return $receipt;
     }
 
     /**
@@ -311,7 +322,7 @@ class Payping extends Driver implements Inquirable, Reversible
         ]);
         $body = $this->fields($response);
 
-        if ($response->getStatusCode() !== 200 || $body === []) {
+        if ($response->getStatusCode() !== 200) {
             throw $this->failureOf(
                 InvalidRefundException::class,
                 $body,
@@ -319,6 +330,14 @@ class Payping extends Driver implements Inquirable, Reversible
                 self::REVERSAL_REFUSALS
             );
         }
+
+        $this->requireAnswerAbout(
+            $body,
+            $refId,
+            $this->invoice->getTransactionId(),
+            InvalidRefundException::class,
+            'درگاه پاسخ روشنی به درخواست بازگشت وجه نداد.'
+        );
 
         return $this->createReceipt($refId)->detail($body);
     }
@@ -347,6 +366,43 @@ class Payping extends Driver implements Inquirable, Reversible
                 'Authorization' => 'bearer '.$this->settings->merchantId,
             ],
         ], $exception);
+    }
+
+    /**
+     * Refuse an answer that does not name the payment, or that names another one.
+     *
+     * The gateway confirms a verification and a reversal with the `paymentRefId` and the `code` of the payment.
+     *
+     * @param class-string<InvalidPaymentException> $exception what the step throws
+     *
+     * @throws InvalidPaymentException
+     */
+    private function requireAnswerAbout(
+        array $body,
+        string|int $refId,
+        string|int|null $paymentCode,
+        string $exception,
+        string $message
+    ) : void {
+        $isNamed = false;
+
+        foreach (['paymentRefId' => $refId, 'code' => $paymentCode] as $field => $expected) {
+            $value = $this->extractResponseValue($body, $field);
+
+            if (!$this->isId($value)) {
+                continue;
+            }
+
+            if ((string) $value !== (string) $expected) {
+                throw new $exception('پاسخ درگاه درباره‌ی این پرداخت نیست.');
+            }
+
+            $isNamed = true;
+        }
+
+        if (!$isNamed) {
+            throw $this->unclear($exception, $message);
+        }
     }
 
     /**
