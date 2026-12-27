@@ -629,14 +629,16 @@ try {
   state `ON_HOLD_WAIT_FOR_VERIFY` stays `PENDING` until you verify it at the gateway: only a terminal with that option
   has it, and the driver does not do it.
 
-The details of the inquiry hold the answer of the gateway, which can have the IBAN and the name of the payer: mind that
-before you store or log them.
+The details of every inquiry hold the answer of the gateway, which can have the card, the IBAN or the name of the payer:
+mind that before you store or log them.
 
 `inquiry()` returns an `Inquiry`. Its `getStatus()` gives a case of the `Shetabit\Multipay\Constants\PaymentStatus`
 enum, the same for every driver: `PENDING`, `PAID`, `VERIFIED`, `SETTLED`, `CANCELED`, `REFUNDED`, `FAILED` or
 `UNKNOWN`. Its details hold the answer of the gateway, as it is. A `VERIFIED` payment still waits for `settle()`. A
 `SETTLED` one is complete: a gateway without a settlement reports a verified payment as `SETTLED`. A `REFUNDED` one
-gave its money, or a part of it, back to the payer, before its settlement or after it.
+gave its money, or a part of it, back to the payer, before its settlement or after it. asanpardakht, fanavacard and
+sepordeh do not tell whether a payment was verified: a `PAID` one may be verified there already. Compare the amount of
+`getFacts()` with the one of the order, since an inquiry does not.
 
 ```php
 use Shetabit\Multipay\Constants\PaymentStatus;
@@ -645,7 +647,7 @@ if ($payment->supports(Feature::INQUIRY)) {
     $inquiry = $payment->transactionId($transactionId)->inquiry();
 
     if ($inquiry->getStatus() === PaymentStatus::PAID) {
-        // The payer paid, but the payment is not verified yet.
+        // The payer paid, and the gateway does not tell that the payment is verified.
     }
 
     $answer = $inquiry->getDetails();
@@ -676,8 +678,10 @@ details a feature needs on the receipt: store them with the order, and give them
   call `settle()` or `reverse()` yourself. Both need the `urlId` detail of the receipt.
 - **fanavacard**: `verify()` gives a payment of another amount back by itself: `reverseMismatch` switches that off. Then
   it throws an `AmountMismatchException`, and what becomes of the payment is yours to decide. `inquiry()` uses the
-  transaction id and tells that the payer paid, as `PAID`, but not whether the payment was verified or given back since:
-  `verify()` tells that.
+  transaction id and tells that the payer paid, as `PAID`, but not whether the payment was verified or given back since.
+  Call `verify()` with the callback you stored to find out: it confirms a payment that was not verified, and throws a
+  `PreviouslyVerifiedException` for one that was. `verify()` can not do without the callback, so a payment whose payer
+  did not come back needs a look at the panel of the gateway.
 - **nextpay**, **irandargah** and **digify**: the purchase keeps the order number it sent as the `purchaseOrderId`
   detail of the invoice. Give it back to `verify()`: without it, the driver sends the one of the browser of the payer.
 - **payping**: `reverse()` needs a purchase that was made with the `isReversible` setting on.
@@ -701,6 +705,8 @@ details a feature needs on the receipt: store them with the order, and give them
   them with a payment of your own first: etebarino may still take an error it words in an unknown way for a success.
 - **payfa** and **minipay**: give `verify()` the transaction id of the purchase. Without it, a payer can come back with
   the payment of another order, and the gateways tell no amount that could be compared.
+- **parspal**: when the answer of `verify()` was lost, call it again with the callback you stored: the gateway counts
+  nothing twice, and a payment that was verified throws a `PreviouslyVerifiedException`.
 - **parspal**: a payment above the amount of the invoice counts as paid, as in the original. `acceptHigherAmount` off
   refuses it.
 - **atipay**: the answer of the gateway does not name the order, so refuse a `referenceNumber` that another order of yours

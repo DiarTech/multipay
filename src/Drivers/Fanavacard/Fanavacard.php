@@ -197,7 +197,8 @@ class Fanavacard extends Driver implements Inquirable, Reversible
      * Ask the gateway for the payment of the token of the invoice, for example when the payer did not come back.
      *
      * The gateway gives the data of the payment only when it was made. It does not tell whether the payment was verified
-     * or given back after that, so a `PAID` payment may be any of these: only verify() tells which one.
+     * or given back after that, so a `PAID` payment may be any of these. The gateway tells which one when the payment is
+     * verified again, which confirms it when it was not: verify() does that with the callback of the payment.
      *
      * @throws InvalidPaymentException
      */
@@ -217,14 +218,15 @@ class Fanavacard extends Driver implements Inquirable, Reversible
         }
 
         if (($answer['Token'] ?? null) !== $token) {
-            throw new UnclearPaymentException('درگاه اطلاعات توکن دیگری را اعلام کرد.');
+            throw new UnclearPaymentException('درگاه اطلاعات پرداخت این توکن را اعلام نکرد.');
         }
 
         // the guide explains no other response code than the one of its sample
         $isPaid = in_array($answer['ResponseCode'] ?? null, ['0', 0], true)
             && $this->isId($answer['ReferenceNum'] ?? null)
+            && trim((string) $answer['ReferenceNum'], ' 0') !== ''
             && is_numeric($answer['Amount'] ?? null)
-            && $answer['Amount'] > 0;
+            && $answer['Amount'] >= 1;
 
         if (!$isPaid) {
             return new Inquiry('fanavacard', PaymentStatus::UNKNOWN)->detail($answer);

@@ -74,9 +74,9 @@ class DaracardTest extends DriverTestCase
             $this->stubResponse(['ResultData' => ['PurchaseToken' => 'token-1']]),
         ]);
 
-        $this->driver()->amount(70000 * 1.1)->purchase();
+        $this->driver()->amount(700000 * 1.1)->purchase();
 
-        $this->assertStringContainsString('"Amount":770000,', $this->server->requests()[0]['body']);
+        $this->assertStringContainsString('"Amount":7700000,', $this->server->requests()[0]['body']);
     }
 
     public function testPurchaseKeepsTheResponseOfTheGatewayAsTransactionId(): void

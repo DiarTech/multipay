@@ -127,7 +127,7 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 
 ### Not possible
 - A refund of Pasargad asks for the full number of the card, and the reversal of Sizpay and the inquiries of Novinopay,
-  Fanavacard, Aqayepardakht and Parspal are not documented far enough, so they were left out.
+  Sizpay, Aqayepardakht and Parspal are not documented far enough, so they were left out.
 
 ## Unreleased
 ### Added

@@ -156,6 +156,13 @@ class FanavacardServicesTest extends ServiceTestCase
         $this->assertStringEndsWith('/ref-payment/RestServices/mts/inquiryMerchantToken/', $this->sentUrl());
     }
 
+    public function testTheResponseCodeMayBeANumber(): void
+    {
+        $inquiry = $this->payment([$this->answer(['ResponseCode' => 0] + self::PAID)], [], [])->inquiry();
+
+        $this->assertSame(PaymentStatus::PAID, $inquiry->getStatus());
+    }
+
     #[DataProvider('unknownPayments')]
     public function testAnInquiryDoesNotGuessAPayment(array $answer): void
     {
@@ -175,6 +182,9 @@ class FanavacardServicesTest extends ServiceTestCase
             'an empty reference number' => [['ReferenceNum' => ' ']],
             'no amount' => [['Amount' => null]],
             'an amount of zero' => [['Amount' => 0]],
+            'a part of a rial' => [['Amount' => 0.4]],
+            'a reference number of zero' => [['ReferenceNum' => '0']],
+            'a reference number of zeros' => [['ReferenceNum' => '000']],
         ];
     }
 

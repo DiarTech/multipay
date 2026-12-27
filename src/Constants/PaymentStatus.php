@@ -13,7 +13,7 @@ enum PaymentStatus: string
     case PENDING = 'pending';
 
     /**
-     * The payer paid, and the payment waits for its verification.
+     * The payer paid, and the payment waits for its verification, unless the gateway does not tell whether it was verified.
      */
     case PAID = 'paid';
 
