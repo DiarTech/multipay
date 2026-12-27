@@ -2,6 +2,7 @@
 
 namespace Shetabit\Multipay\Traits;
 
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PaymentRefusedException;
@@ -64,6 +65,33 @@ trait SortsAnswers
         int $status = 0
     ): PurchaseFailedException|InvalidPaymentException {
         return new ($this->unclearClass($exception))($message, $status);
+    }
+
+    /**
+     * How far a refund is that the gateway made, by the state it answered. Any other state is not finished.
+     *
+     * A state that says the refund failed is no refusal: the gateway has it, and may send it again.
+     *
+     * @param list<string> $done
+     * @param list<string> $failed
+     *
+     * @throws UnclearRefundException with the id of the refund
+     */
+    protected function refundStatusOf(
+        mixed $state,
+        string|int $refundId,
+        array $done = [],
+        array $failed = []
+    ): RefundStatus {
+        $state = is_string($state) ? strtoupper($state) : '';
+
+        if (in_array($state, $failed, true)) {
+            throw new UnclearRefundException("The gateway made the refund, and answered that its state is $state.")
+                ->withGatewayCode($state)
+                ->withRefundId($refundId);
+        }
+
+        return in_array($state, $done, true) ? RefundStatus::DONE : RefundStatus::PENDING;
     }
 
     /**

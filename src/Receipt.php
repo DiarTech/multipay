@@ -5,11 +5,13 @@ namespace Shetabit\Multipay;
 use Shetabit\Multipay\Abstracts\Receipt as ReceiptAbstract;
 use Shetabit\Multipay\Traits\HasDetail;
 use Shetabit\Multipay\Traits\HasPaymentFacts;
+use Shetabit\Multipay\Traits\HasRefundStatus;
 
 class Receipt extends ReceiptAbstract
 {
     use HasDetail;
     use HasPaymentFacts;
+    use HasRefundStatus;
 
     /**
      * Add given value into details

@@ -6,6 +6,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
@@ -251,7 +252,9 @@ class Skrill extends Driver implements Inquirable, Refundable
             throw $this->refundFailure($refund);
         }
 
-        return new Receipt('skrill', $this->invoice->getReferenceId() ?? $transactionId)->detail($refund);
+        return new Receipt('skrill', $this->invoice->getReferenceId() ?? $transactionId)
+            ->detail($refund)
+            ->withRefundStatus($refund['status'] === self::PROCESSED ? RefundStatus::DONE : RefundStatus::PENDING);
     }
 
     public static function supportsPartialRefunds(): bool

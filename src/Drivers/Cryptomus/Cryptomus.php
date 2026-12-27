@@ -6,6 +6,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
@@ -246,7 +247,8 @@ class Cryptomus extends Driver implements Inquirable, Refundable
             'is_subtract' => (bool) ($this->invoice->getDetail('refundSubtract') ?? true),
         ], InvalidRefundException::class);
 
-        return new Receipt('cryptomus', $uuid)->detail($result);
+        // the inquiry tells later whether it was refunded
+        return new Receipt('cryptomus', $uuid)->detail($result)->withRefundStatus(RefundStatus::PENDING);
     }
 
     public static function supportsPartialRefunds(): bool

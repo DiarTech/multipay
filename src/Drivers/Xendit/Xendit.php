@@ -7,6 +7,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
@@ -317,7 +318,9 @@ class Xendit extends Driver implements Inquirable, Refundable
             );
         }
 
-        return (new Receipt('xendit', $this->invoice->getReferenceId() ?? $paymentId))->detail($refund);
+        return (new Receipt('xendit', $this->invoice->getReferenceId() ?? $paymentId))
+            ->detail($refund)
+            ->withRefundStatus($refund['status'] === 'SUCCEEDED' ? RefundStatus::DONE : RefundStatus::PENDING);
     }
 
     public static function supportsPartialRefunds(): bool

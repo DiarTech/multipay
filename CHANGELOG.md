@@ -49,6 +49,10 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - **Digipay:** an answer without its `result.status` is an unclear payment, and no success.
 - **Vandar:** a refund answered with 400, 401 or 403 is no refusal: a proxy can answer so after the refund was made.
   Neither are the codes that a repeated refund may get after the first one was made, like `refund_validation_failed`.
+- **Vandar, Jibit and IranDargah v2:** a refund whose answer has the state of a failed one was a success. It is an
+  unclear refund now, with the id of the refund.
+- **IranDargah, both versions:** "not found" (404) is no refusal of a payment any more: a proxy, or an address that has
+  moved, answers with it too.
 - **Nextpay, IranDargah and Digify:** the purchase keeps the order number it sent as the `purchaseOrderId` detail. Store
   it, and give it to `verify()`, which takes the one the browser of the payer brings without it.
 - **Asanpardakht:** the `localInvoiceId` detail of the invoice wins over the number of the callback.
@@ -72,6 +76,8 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - `Feature::REVERSE` (`Reversible`, `reverse()`, `reversalMinutes()`): taking the whole payment back shortly after it was
   made, apart from a refund. Asanpardakht, Behpardakht, Fanavacard, Irankish, Jibit, Nextpay, Pasargad, Payping, Pna,
   Saman, SEP, Sepehr and Zarinpal have it.
+- `getRefundStatus()` of the receipt of a refund: `RefundStatus::DONE` when the gateway told that it is finished,
+  `RefundStatus::PENDING` when it only took it, or null when it does not tell.
 - `getGatewayCode()` of the exceptions: the code of the gateway as it came, also when it is a word, or null when the
   driver got or kept none.
 - Settings whose defaults keep what the drivers did: `reverseUnverified` of Behpardakht and `reverseMismatch` of

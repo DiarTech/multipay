@@ -7,6 +7,7 @@ use GuzzleHttp\RequestOptions;
 use Psr\Http\Message\ResponseInterface;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
@@ -342,7 +343,9 @@ class Zibal extends Driver implements Inquirable, Refundable
             );
         }
 
-        return new Receipt('Zibal', $isReversed ? $trackId : (string) $refundId)->detail($refund);
+        return new Receipt('Zibal', $isReversed ? $trackId : (string) $refundId)
+            ->detail($refund)
+            ->withRefundStatus($isReversed ? RefundStatus::DONE : RefundStatus::PENDING);
     }
 
     /**

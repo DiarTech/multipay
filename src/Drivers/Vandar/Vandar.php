@@ -69,6 +69,11 @@ class Vandar extends Driver implements Inquirable, Refundable
      */
     private const array REFUND_UNCLEAR = ['refund_fee_calculation_failed', 'refund_service_error', 'server_error'];
 
+    /**
+     * The document shows only PENDING, and no list of the states.
+     */
+    private const array FAILED_REFUND_STATES = ['FAILED', 'REJECTED', 'CANCELED', 'CANCELLED'];
+
     const PAYMENT_STATUS_FAILED = 'FAILED';
     const PAYMENT_STATUS_OK = 'OK';
 
@@ -281,7 +286,13 @@ class Vandar extends Driver implements Inquirable, Refundable
                 );
         }
 
-        return $this->createReceipt((string) $refund['id'])->detail($refund);
+        $status = $this->refundStatusOf(
+            $refund['status'] ?? null,
+            (string) $refund['id'],
+            failed: self::FAILED_REFUND_STATES
+        );
+
+        return $this->createReceipt((string) $refund['id'])->detail($refund)->withRefundStatus($status);
     }
 
     /**

@@ -9,6 +9,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\RequestOptions;
 use Shetabit\Multipay\Abstracts\Driver;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\ReceiptInterface;
 use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Contracts\Settleable;
@@ -445,7 +446,8 @@ class Digipay extends Driver implements Settleable, Refundable
             'saleTrackingCode' => $saleTrackingCode,
         ], 'خطا در هنگام درخواست مرجوعی تراکنش رخ داده است.', InvalidRefundException::class, $this->refundType());
 
-        return new Receipt('digipay', $saleTrackingCode)->detail($answer);
+        // the answer only tells that the request was recorded
+        return new Receipt('digipay', $saleTrackingCode)->detail($answer)->withRefundStatus(RefundStatus::PENDING);
     }
 
     /**

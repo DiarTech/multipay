@@ -58,9 +58,11 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
     /**
      * The codes of a payment that is not known, was canceled, failed, or went back to the payer.
      *
+     * "Not found" (404) is none of them: a proxy, or an address that has moved, answers with it too.
+     *
      * The gateway answers a repeated verification as it did the first one, so a verified payment gets none of them.
      */
-    private const array PAYMENT_REFUSALS = [-1, -6, -11, -12, -30, -32, 404];
+    private const array PAYMENT_REFUSALS = [-1, -6, -11, -12, -30, -32];
 
     /**
      * The codes of a gateway, or of its bank, that is out of order or does not know.
@@ -277,8 +279,18 @@ class IranDargahV2 extends Driver implements Inquirable, Refundable
             throw $exception->withRefundId((int) $refundId);
         }
 
+        $sent = $this->dataOf($body, 'refund');
+        // the SDK of the company takes a success for a finished refund
+        $status = $this->refundStatusOf(
+            $sent['status'] ?? 'PROCESSED',
+            (int) $refundId,
+            ['PROCESSED', 'COMPLETED'],
+            ['FAILED', 'REJECTED', 'CANCELED', 'CANCELLED']
+        );
+
         return $this->createReceipt($this->invoice->getReferenceId() ?? $authority)
-            ->detail([...$refund, ...$this->dataOf($body, 'refund')]);
+            ->detail([...$refund, ...$sent])
+            ->withRefundStatus($status);
     }
 
     /**

@@ -579,6 +579,20 @@ if ($payment->supportsPartialRefunds()) {
 }
 ```
 
+A refund without an exception is one the gateway accepted, and not always one that is finished. `getRefundStatus()` of
+its receipt gives a case of the `Shetabit\Multipay\Constants\RefundStatus` enum: `DONE` when the gateway told that the
+refund is finished, `PENDING` when it only took it, or null when it does not tell. A `PENDING` refund can still fail, so
+look it up at the gateway before you call it paid back, and never ask for a second one meanwhile. When the gateway made
+the refund and calls it failed at once, `refund()` throws an `UnclearRefundException` whose `getRefundId()` is the id of
+the refund, since some gateways send a failed one again.
+
+| Driver | `getRefundStatus()` of a refund |
+|---|---|
+| irandargahv2, jibit, paypal, skrill, stripe, xendit, zibal | `DONE` or `PENDING` |
+| cryptomus, digipay (a refund request), vandar | always `PENDING` |
+| asanpardakht, digipay (a reversed purchase), snapppay, torobpay, zarinpal | null: the refund is a reversal or a cancellation of the payment |
+| behpardakht, shepa | null: their documents do not tell |
+
 `inquiry()` returns an `Inquiry`. Its `getStatus()` gives a case of the `Shetabit\Multipay\Constants\PaymentStatus`
 enum, the same for every driver: `PENDING`, `PAID`, `VERIFIED`, `SETTLED`, `CANCELED`, `REFUNDED`, `FAILED` or
 `UNKNOWN`. Its details hold the answer of the gateway, as it is. A `VERIFIED` payment still waits for `settle()`. A

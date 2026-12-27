@@ -262,7 +262,15 @@ class Jibit extends Driver implements Inquirable, Refundable, Reversible
             );
         }
 
-        return new Receipt('jibit', (string) $result['refundId'])->detail($result);
+        // the refund is a transfer, and its state is mostly not in this answer
+        $status = $this->refundStatusOf(
+            $result['state'] ?? null,
+            (string) $result['refundId'],
+            ['TRANSFERRED'],
+            ['FAILED', 'MANUALLY_FAILED', 'CANCELLING', 'CANCELLED']
+        );
+
+        return new Receipt('jibit', (string) $result['refundId'])->detail($result)->withRefundStatus($status);
     }
 
     /**

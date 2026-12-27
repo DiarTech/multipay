@@ -5,6 +5,7 @@ namespace Shetabit\Multipay\Drivers\Stripe;
 use GuzzleHttp\Client;
 use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
+use Shetabit\Multipay\Constants\RefundStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Refundable;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
@@ -193,7 +194,9 @@ class Stripe extends Driver implements Inquirable, Refundable
             );
         }
 
-        return $this->createReceipt($paymentIntent)->detail($refund);
+        return $this->createReceipt($paymentIntent)
+            ->detail($refund)
+            ->withRefundStatus($status === 'succeeded' ? RefundStatus::DONE : RefundStatus::PENDING);
     }
 
     public static function supportsPartialRefunds(): bool
