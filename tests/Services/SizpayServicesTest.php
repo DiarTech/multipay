@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Shetabit\Multipay\Drivers\Sizpay\Sizpay;
 use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
+use Shetabit\Multipay\Invoice;
 use Shetabit\Multipay\Payment;
 use Shetabit\Multipay\Tests\Support\Wsdl;
 
@@ -101,5 +102,31 @@ class SizpayServicesTest extends ServiceTestCase
             PreviouslyVerifiedException::class,
             $this->assertFails(self::PLAIN, static fn () => $payment->verify())
         );
+    }
+
+    public function testEveryPurchaseHasAnOrderIdOfItsOwn(): void
+    {
+        $ids = [];
+        $fields = ['Amount', 'OrderID', 'InvoiceNo'];
+
+        for ($i = 0; $i < 5; $i++) {
+            $answer = json_encode(['ResCod' => '00', 'Token' => 'token-1']);
+
+            $this->paymentWith('sizpay', [
+                new Response(200, [], Wsdl::answer('GetToken2', ['GetToken2Result' => $answer])),
+            ], ['http' => ['wsdl' => [
+                'https://rt.sizpay.ir'.Sizpay::PURCHASE_URL => Wsdl::wrapped('https://sizpay.test', [
+                    'GetToken2' => [$fields, ['GetToken2Result']],
+                ]),
+            ]]])->purchase(new Invoice()->uuid('1234')->amount(1000));
+
+            $body = (string) $this->sent[0]['request']->getBody();
+
+            $this->assertSame(1, preg_match('/OrderID[^>]*>(\d+)</', $body, $match), $body);
+            $this->assertSame(1, preg_match('/InvoiceNo[^>]*>1234</', $body), $body);
+            $ids[] = $match[1];
+        }
+
+        $this->assertCount(5, array_unique($ids));
     }
 }

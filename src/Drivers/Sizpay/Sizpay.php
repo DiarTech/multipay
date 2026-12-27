@@ -81,17 +81,20 @@ class Sizpay extends Driver
     public function purchase(): string|int|null
     {
         $client = $this->newSoapClient($this->buildUrl(self::PURCHASE_URL));
+        // the gateway wants another order id for every request, also for two in the same second
+        $orderId = (int) (time().random_int(100000, 999999));
+        $invoiceNumber = (string) $this->numericUuid();
         $response = $client->GetToken2([
             'MerchantID' => $this->settings->merchantId,
             'TerminalID' => $this->settings->terminal,
             'UserName' => $this->settings->username,
             'Password' => $this->settings->password,
             'Amount' => $this->convertAmountToRial($this->invoice->getAmount()),
-            'OrderID' => time(),
+            'OrderID' => $orderId,
             'ReturnURL' => $this->settings->callbackUrl,
-            'InvoiceNo' => time(),
+            'InvoiceNo' => $invoiceNumber,
             'DocDate' => '',
-            'ExtraInf' => time(),
+            'ExtraInf' => $invoiceNumber,
             'AppExtraInf' => '',
             'SignData' => $this->settings->SignData
         ])->GetToken2Result;
