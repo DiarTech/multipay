@@ -234,13 +234,20 @@ class Toman extends Driver implements Cancelable, Inquirable
      */
     private function statusOf(array $deal): PaymentStatus
     {
-        $state = self::STATES[(string) $deal['state']] ?? $deal['state'];
-        $subState = (string) ($deal['sub_state'] ?? '');
+        [$state, $subState] = array_map(
+            static fn (mixed $value): string => is_scalar($value) ? (string) $value : '',
+            [$deal['state'] ?? null, $deal['sub_state'] ?? null]
+        );
+        $state = self::STATES[$state] ?? $state;
 
         return match ($state) {
             'created' => PaymentStatus::PENDING,
-            // the shop has not verified it yet
-            'funded' => in_array($subState, ['new', '0'], true) ? PaymentStatus::PAID : PaymentStatus::VERIFIED,
+            'funded' => match ($subState) {
+                // the shop has not verified it yet
+                'new', '0' => PaymentStatus::PAID,
+                'init', 'sent', 'lead_time_exhausted', '1', '7', '8' => PaymentStatus::VERIFIED,
+                default => PaymentStatus::UNKNOWN,
+            },
             'success' => PaymentStatus::SETTLED,
             'failed' => in_array($subState, ['seller_rejected', 'operator_canceled', '5', '13'], true)
                 ? PaymentStatus::CANCELED
