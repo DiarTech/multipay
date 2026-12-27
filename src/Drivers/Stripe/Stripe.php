@@ -140,7 +140,11 @@ class Stripe extends Driver implements Inquirable, Refundable
     {
         $session = $this->session($this->requireTransactionId());
 
-        $status = match ([$session['status'] ?? null, $session['payment_status'] ?? null]) {
+        if (!isset($session['payment_status'])) {
+            throw new InvalidPaymentException('The gateway did not tell the state of the payment.');
+        }
+
+        $status = match ([$session['status'] ?? null, $session['payment_status']]) {
             ['complete', 'paid'] => PaymentStatus::SETTLED,
             ['open', 'unpaid'], ['complete', 'unpaid'] => PaymentStatus::PENDING,
             ['expired', 'unpaid'] => PaymentStatus::FAILED,

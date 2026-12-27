@@ -201,6 +201,10 @@ class Paypal extends Driver implements Inquirable, Refundable
 
         $state = $order['status'] ?? null;
 
+        if ($state === null) {
+            throw new InvalidPaymentException('The gateway did not tell the state of the payment.');
+        }
+
         if ($state === self::COMPLETED) {
             $state = $this->captureOf($order)['status'] ?? null;
         }

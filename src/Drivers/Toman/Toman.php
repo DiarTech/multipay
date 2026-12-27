@@ -172,7 +172,11 @@ class Toman extends Driver implements Cancelable, Inquirable
         );
         $body = trim((string) $response->getBody());
 
-        if (!$this->isDone($response) || ($body !== '' && !json_validate($body))) {
+        // an object with the status of a success is the answer of something else, like a proxy
+        if (!$this->isDone($response)
+            || ($body !== '' && !json_validate($body))
+            || !in_array(json_decode($body, true), [null, []], true)
+        ) {
             throw new InvalidPaymentException($failureMessage, $this->failureCode($response));
         }
     }

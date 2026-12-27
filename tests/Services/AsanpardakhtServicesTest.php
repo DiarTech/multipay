@@ -145,4 +145,36 @@ class AsanpardakhtServicesTest extends ServiceTestCase
 
         $this->assertFails(self::UNCLEAR, static fn () => $payment->inquiry());
     }
+
+    #[DataProvider('foreignAnswers')]
+    public function testAnOperationIsDoneOnlyWithoutABody(string $body): void
+    {
+        foreach (['settle', 'cancel', 'refund', 'reverse'] as $operation) {
+            $payment = $this->payment([$this->answer($body)])->referenceId(777);
+
+            $this->assertFails(self::UNCLEAR, static fn () => $payment->{$operation}());
+        }
+
+        $payment = $this->payment([$this->answer(self::TRANSACTION), $this->answer($body)]);
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->verify());
+
+        $receipt = $this->payment([$this->answer(self::TRANSACTION), $this->answer(''), $this->answer($body)])->verify();
+
+        $this->assertFalse($receipt->getDetail('settled'));
+    }
+
+    public static function foreignAnswers(): array
+    {
+        return ['a page' => ['<html><body>Sign in</body></html>'], 'an object' => ['{"message":"Blocked"}']];
+    }
+
+    public function testTheKeptInvoiceNumberWinsOverTheOneOfTheCallback(): void
+    {
+        $this->payment([$this->answer(self::TRANSACTION), $this->answer(''), $this->answer('')])
+            ->detail('localInvoiceId', '66')
+            ->verify();
+
+        $this->assertStringEndsWith('localInvoiceId=66', $this->sentUrl());
+    }
 }

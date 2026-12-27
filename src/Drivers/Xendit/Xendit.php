@@ -257,11 +257,11 @@ class Xendit extends Driver implements Inquirable, Refundable
             throw new InvalidPaymentException('Failed to get the invoice.', $e->getCode(), $e);
         }
 
-        if (!is_array($result)) {
+        if (!is_array($result) || !isset($result['status'])) {
             throw new InvalidPaymentException('Invalid invoice response.');
         }
 
-        $status = match (strtoupper((string) ($result['status'] ?? ''))) {
+        $status = match (strtoupper((string) $result['status'])) {
             'PENDING' => PaymentStatus::PENDING,
             'PAID' => PaymentStatus::PAID,
             'SETTLED' => PaymentStatus::SETTLED,

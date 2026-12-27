@@ -22,6 +22,7 @@ use Shetabit\Multipay\PaymentFacts;
 use Shetabit\Multipay\Receipt;
 use Shetabit\Multipay\RedirectionForm;
 use Shetabit\Multipay\Traits\HasIranCurrency;
+use Shetabit\Multipay\Traits\SortsAnswers;
 
 /**
  * Asan Pardakht Persian, with the services of its REST guide, version 1.2 (Ordibehesht 1398), read on 2026-12-26.
@@ -33,6 +34,7 @@ use Shetabit\Multipay\Traits\HasIranCurrency;
 class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable, Reversible, Settleable
 {
     use HasIranCurrency;
+    use SortsAnswers;
     const TokenURL = 'Token';
     const TimeURL = 'Time';
     const TranResultURL = 'TranResult';
@@ -147,6 +149,10 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
             $this->verifyFailed($verify_result['status_code'] ?? null);
         }
 
+        if (!$this->isDone($verify_result)) {
+            throw $this->unclear(InvalidPaymentException::class, 'The gateway gave no clear answer.', 200);
+        }
+
         //step2: settlement
         $isSettled = ($this->settings->autoSettle ?? true) && $this->isSettlementAccepted();
 
@@ -232,7 +238,7 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
     private function isSettlementAccepted(): bool
     {
         try {
-            return ($this->settlement()['status_code'] ?? null) == 200;
+            return $this->isDone($this->settlement());
         } catch (GuzzleException) {
             return false;
         }
@@ -270,10 +276,26 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
             'http_errors' => false,
         ]);
 
+        $body = $response->getBody()->getContents();
+
         return [
             'status_code' => $response->getStatusCode(),
-            'content' => json_decode($response->getBody()->getContents(), true)
+            'content' => json_decode($body, true),
+            'body' => $body,
         ];
+    }
+
+    /**
+     * Whether the gateway did what it was asked for.
+     *
+     * The guide tells that it answers an operation with the http status alone, and without a body: a page or an object
+     * with the status of a success is the answer of something else, like a proxy.
+     */
+    private function isDone(array $result): bool
+    {
+        return ($result['status_code'] ?? null) == 200
+            && !str_starts_with(trim((string) ($result['body'] ?? '')), '<')
+            && (!is_array($result['content'] ?? null) || $result['content'] === []);
     }
 
     /**
@@ -363,8 +385,11 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
             throw new $exception($this->translateStatus($result['status_code']), $result['status_code']);
         }
 
-        return $this->createReceipt($payGateTransactionId)
-            ->detail(is_array($result['content']) ? $result['content'] : []);
+        if (!$this->isDone($result)) {
+            throw $this->unclear($exception, 'The gateway gave no clear answer.', 200);
+        }
+
+        return $this->createReceipt($payGateTransactionId);
     }
 
     /**
@@ -410,18 +435,22 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
      *
      * The purchase sends a number as `localInvoiceId` and appends it to the callback url as `invoice`,
      * but returns the RefID of the gateway as the transaction id. Looking the transaction up with that
-     * RefID fails with "400 bad request", so the number of the callback is used whenever there is one, and
-     * then the one the invoice kept.
+     * RefID fails with "400 bad request", so the number the invoice kept is used, and the one of the
+     * callback, which the payer brings, only without it.
      */
     protected function localInvoiceId(): string|int|null
     {
-        $invoice = $this->getRequest()->input('invoice');
+        $kept = $this->invoice->getDetail('localInvoiceId');
 
-        if (is_scalar($invoice) && ctype_digit((string) $invoice)) {
-            return (string) $invoice;
+        if ($this->isId($kept)) {
+            return $kept;
         }
 
-        return $this->invoice->getDetail('localInvoiceId') ?? $this->invoice->getTransactionId();
+        $invoice = $this->getRequest()->input('invoice');
+
+        return is_scalar($invoice) && ctype_digit((string) $invoice)
+            ? (string) $invoice
+            : $this->invoice->getTransactionId();
     }
 
     /**
