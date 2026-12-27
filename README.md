@@ -427,7 +427,8 @@ use Shetabit\Multipay\Exceptions\SettlementFailedException;
 try {
     $receipt = $payment->amount(1000)->transactionId($transactionId)->verify();
 } catch (PreviouslyVerifiedException $exception) {
-    // The payment was verified before. The receipt is null when the gateway does not tell it again.
+    // The payment was verified before. The receipt is null when the gateway does not tell it again. Look whether you
+    // used the payment already, and compare the amount of its facts, if it has one, with the one of the order.
     $receipt = $exception->getReceipt();
 } catch (SettlementFailedException $exception) {
     // The payment is verified, but the gateway did not settle it: call settle() again later.
