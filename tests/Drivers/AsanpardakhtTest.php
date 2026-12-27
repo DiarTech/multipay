@@ -150,6 +150,7 @@ class AsanpardakhtTest extends DriverTestCase
         $this->server->queue([
             $this->stubResponse([
                 'payGateTranID' => 987654,
+                'amount' => 10000,
                 'rrn' => 'rrn-1',
                 'refID' => 'reference-1',
                 'cardNumber' => '6037****1234',
@@ -193,7 +194,7 @@ class AsanpardakhtTest extends DriverTestCase
     public function testVerifyFailsWhenTheGatewayRefusesTheVerification(): void
     {
         $this->server->queue([
-            $this->stubResponse(['payGateTranID' => 987654, 'rrn' => '', 'refID' => '', 'cardNumber' => '']),
+            $this->stubResponse(['payGateTranID' => 987654, 'amount' => 10000, 'rrn' => '', 'refID' => '', 'cardNumber' => '']),
             $this->stubResponse(['message' => 'already verified'], 400),
         ]);
 
@@ -217,6 +218,7 @@ class AsanpardakhtTest extends DriverTestCase
         $this->server->queue([
             $this->stubResponse([
                 'payGateTranID' => 987654,
+                'amount' => 10000,
                 'rrn' => 'rrn-1',
                 'refID' => 'the-token',
                 'cardNumber' => '',
@@ -237,7 +239,7 @@ class AsanpardakhtTest extends DriverTestCase
     public function testVerifyLooksTheTransactionUpWithTheTransactionIdWithoutACallback(): void
     {
         $this->server->queue([
-            $this->stubResponse(['payGateTranID' => 987654, 'rrn' => '', 'refID' => '', 'cardNumber' => '']),
+            $this->stubResponse(['payGateTranID' => 987654, 'amount' => 10000, 'rrn' => '', 'refID' => '', 'cardNumber' => '']),
             $this->stubResponse([]),
             $this->stubResponse([]),
         ]);
@@ -257,6 +259,7 @@ class AsanpardakhtTest extends DriverTestCase
         $this->server->queue([
             $this->stubResponse([
                 'payGateTranID' => 987654,
+                'amount' => 10000,
                 'rrn' => '',
                 'refID' => 'another-token',
                 'cardNumber' => '',
@@ -278,6 +281,7 @@ class AsanpardakhtTest extends DriverTestCase
         $this->server->queue([
             $this->stubResponse([
                 'payGateTranID' => 987654,
+                'amount' => 10000,
                 'rrn' => '',
                 'refID' => 'another-token',
                 'cardNumber' => '',
@@ -295,7 +299,7 @@ class AsanpardakhtTest extends DriverTestCase
     public function testTheDriverReversesThePaymentItVerified(): void
     {
         $this->server->queue([
-            $this->stubResponse(['payGateTranID' => 987654, 'rrn' => '', 'refID' => 'the-token', 'cardNumber' => '']),
+            $this->stubResponse(['payGateTranID' => 987654, 'amount' => 10000, 'rrn' => '', 'refID' => 'the-token', 'cardNumber' => '']),
             $this->stubResponse([]),
             $this->stubResponse([]),
             $this->rawStubResponse(''),

@@ -166,7 +166,14 @@ class AsanpardakhtServicesTest extends ServiceTestCase
 
     public static function foreignAnswers(): array
     {
-        return ['a page' => ['<html><body>Sign in</body></html>'], 'an object' => ['{"message":"Blocked"}']];
+        return [
+            'a page' => ['<html><body>Sign in</body></html>'],
+            'a page with a byte order mark' => ["\u{FEFF}<html></html>"],
+            'an object' => ['{"message":"Blocked"}'],
+            'a text' => ['Service unavailable'],
+            'a word' => ['"done"'],
+            'no' => ['false'],
+        ];
     }
 
     public function testTheKeptInvoiceNumberWinsOverTheOneOfTheCallback(): void

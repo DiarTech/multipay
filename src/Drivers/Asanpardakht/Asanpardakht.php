@@ -134,8 +134,12 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
         $facts = $this->factsOf($result['content']);
         $amount = (int) round((float) $this->convertAmountToRial($this->invoice->getAmount()));
 
+        if ($facts->amount === null) {
+            throw $this->unclear(InvalidPaymentException::class, 'The gateway did not tell the amount of the payment.');
+        }
+
         // the payment is not verified yet, so the gateway gives a payment of another amount back by itself
-        if ($facts->amount !== null && $amount > 0 && $facts->amount !== $amount) {
+        if ($amount > 0 && $facts->amount !== $amount) {
             throw new InvalidPaymentException('The paid amount is not the amount of the invoice.');
         }
 
@@ -288,14 +292,15 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
     /**
      * Whether the gateway did what it was asked for.
      *
-     * The guide tells that it answers an operation with the http status alone, and without a body: a page or an object
-     * with the status of a success is the answer of something else, like a proxy.
+     * The guide tells that it answers an operation with the http status alone, and without a body: anything else with
+     * the status of a success is the answer of something else, like a proxy.
      */
     private function isDone(array $result): bool
     {
+        $body = trim((string) ($result['body'] ?? ''));
+
         return ($result['status_code'] ?? null) == 200
-            && !str_starts_with(trim((string) ($result['body'] ?? '')), '<')
-            && (!is_array($result['content'] ?? null) || $result['content'] === []);
+            && ($body === '' || (json_validate($body) && in_array(json_decode($body, true), [null, [], ''], true)));
     }
 
     /**
@@ -382,7 +387,9 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
         }
 
         if ($result['status_code'] != 200) {
-            throw new $exception($this->translateStatus($result['status_code']), $result['status_code']);
+            // the guide has its codes in the http status
+            throw new $exception($this->translateStatus($result['status_code']), $result['status_code'])
+                ->withGatewayCode($result['status_code']);
         }
 
         if (!$this->isDone($result)) {
@@ -480,7 +487,7 @@ class Asanpardakht extends Driver implements Cancelable, Inquirable, Refundable,
      */
     protected function verifyFailed(int|string|null $status) : never
     {
-        throw new InvalidPaymentException($this->translateStatus($status), (int) $status);
+        throw new InvalidPaymentException($this->translateStatus($status), (int) $status)->withGatewayCode($status);
     }
 
     /**
