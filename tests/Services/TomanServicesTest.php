@@ -67,6 +67,25 @@ class TomanServicesTest extends ServiceTestCase
         $this->assertStringEndsWith('/deals/trace-1/reject', $this->sentUrl());
     }
 
+    public function testOnlyAnEmptyAnswerOrTheDealConfirmsAChange(): void
+    {
+        $answers = ['{"message":"x"}', '{"trace_number":"trace-2"}', 'true', '"done"', 'Sign in', '<html></html>'];
+
+        foreach (['verify', 'cancel'] as $step) {
+            foreach ($answers as $body) {
+                $payment = $this->payment($this->answer($body), ['state' => 'funded']);
+
+                $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
+            }
+
+            foreach (['', '{}', '{"trace_number":"trace-1","state":"funded"}'] as $body) {
+                $receipt = $this->payment($this->answer($body), ['state' => 'funded'])->{$step}();
+
+                $this->assertSame('trace-1', $receipt->getReferenceId());
+            }
+        }
+    }
+
     #[DataProvider('failures')]
     public function testEveryServiceSortsAFailure(Response|\Throwable $answer, string $kind): void
     {

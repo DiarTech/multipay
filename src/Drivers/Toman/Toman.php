@@ -172,12 +172,19 @@ class Toman extends Driver implements Cancelable, Inquirable
         );
         $body = trim((string) $response->getBody());
 
-        // an object with the status of a success is the answer of something else, like a proxy
-        if (!$this->isDone($response)
-            || ($body !== '' && !json_validate($body))
-            || !in_array(json_decode($body, true), [null, []], true)
-        ) {
+        if (!$this->isDone($response)) {
             throw new InvalidPaymentException($failureMessage, $this->failureCode($response));
+        }
+
+        $answer = json_decode($body, true);
+        $isEmpty = $body === '' || (json_validate($body) && ($answer === null || $answer === []));
+        // the document of the older version, which the default settings have, is gone: it may answer with the deal
+        $isTheDeal = is_array($answer) && $this->isId($answer['trace_number'] ?? null)
+            && (string) $answer['trace_number'] === $transactionId;
+
+        // anything else with the status of a success is the answer of something else, like a proxy
+        if (!$isEmpty && !$isTheDeal) {
+            throw $this->unclear(InvalidPaymentException::class, $failureMessage);
         }
     }
 
