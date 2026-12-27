@@ -68,6 +68,17 @@ class DaracardTest extends DriverTestCase
         $this->assertNotEmpty($body['LocalDateTime']);
     }
 
+    public function testPurchaseSendsNoNoiseOfAFloat(): void
+    {
+        $this->server->queue([
+            $this->stubResponse(['ResultData' => ['PurchaseToken' => 'token-1']]),
+        ]);
+
+        $this->driver()->amount(70000 * 1.1)->purchase();
+
+        $this->assertStringContainsString('"Amount":770000,', $this->server->requests()[0]['body']);
+    }
+
     public function testPurchaseKeepsTheResponseOfTheGatewayAsTransactionId(): void
     {
         $response = ['ResultData' => ['PurchaseToken' => 'token-1']];

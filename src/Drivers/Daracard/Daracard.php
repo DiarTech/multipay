@@ -131,6 +131,8 @@ class Daracard extends Driver
     {
         // the settings of an older version have no currency: their amounts are in toman
         $amount = $this->invoice->getAmount() * ($this->settings->currency ?? IranCurrency::TOMAN)->ratio();
+        // a price like 700000 * 1.1 is a hair above its whole number
+        $amount = is_float($amount) ? round($amount, 4) : $amount;
         $orderId = $this->settings->orderId;
 
         $signData = $this->generateSignData($orderId, $amount);
