@@ -67,7 +67,7 @@ class DigipayTest extends DriverTestCase
         $driver = $this->driver([], $this->paidInvoice());
         $this->fakeHttp($driver, [
             $this->authenticationResponse(),
-            $this->jsonResponse(['trackingCode' => 'tracking-1', 'amount' => 2000]),
+            $this->jsonResponse(['result' => ['status' => 0], 'trackingCode' => 'tracking-1', 'amount' => 2000]),
             $this->jsonResponse(['result' => ['status' => 0]]),
         ]);
 
@@ -322,7 +322,7 @@ class DigipayTest extends DriverTestCase
         $driver = $this->driver([], new Invoice()->amount(1000));
         $this->fakeHttp($driver, [
             $this->authenticationResponse(),
-            $this->jsonResponse(['trackingCode' => 'tracking-1', 'amount' => 1000, 'paymentGateway' => 3]),
+            $this->jsonResponse(['result' => ['status' => 0], 'trackingCode' => 'tracking-1', 'amount' => 1000, 'paymentGateway' => 3]),
         ]);
 
         $receipt = $driver->verify();
@@ -345,7 +345,7 @@ class DigipayTest extends DriverTestCase
         $driver = $this->driver(['currency' => IranCurrency::TOMAN], new Invoice()->amount(1000));
         $this->fakeHttp($driver, [
             $this->authenticationResponse(),
-            $this->jsonResponse(['trackingCode' => 'tracking-1', 'amount' => 10000]),
+            $this->jsonResponse(['result' => ['status' => 0], 'trackingCode' => 'tracking-1', 'amount' => 10000]),
         ]);
 
         $this->assertSame('tracking-1', $driver->verify()->getReferenceId());
@@ -358,7 +358,7 @@ class DigipayTest extends DriverTestCase
         $driver = $this->driver([], new Invoice()->amount(1000));
         $this->fakeHttp($driver, [
             $this->authenticationResponse(),
-            $this->jsonResponse(['trackingCode' => 'tracking-1', 'amount' => 1000]),
+            $this->jsonResponse(['result' => ['status' => 0], 'trackingCode' => 'tracking-1', 'amount' => 1000]),
         ]);
 
         $this->assertSame('tracking-1', $driver->verify()->getReferenceId());
@@ -445,7 +445,7 @@ class DigipayTest extends DriverTestCase
         $driver = $this->driver([], new Invoice()->amount(1000)->detail('providerId', 'order-1'));
         $this->fakeHttp($driver, [
             $this->authenticationResponse(),
-            $this->jsonResponse(['trackingCode' => 'tracking-1', 'providerId' => 'order-1', 'amount' => 1000]),
+            $this->jsonResponse(['result' => ['status' => 0], 'trackingCode' => 'tracking-1', 'providerId' => 'order-1', 'amount' => 1000]),
         ]);
 
         $driver->verify();

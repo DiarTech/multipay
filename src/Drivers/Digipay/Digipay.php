@@ -236,8 +236,13 @@ class Digipay extends Driver implements Settleable, Refundable
 
         $body = json_decode($response->getBody()->getContents(), true);
 
-        if ($response->getStatusCode() !== 200 || ($body['result']['status'] ?? 0) != 0) {
+        if (!$this->isSuccessful($response->getStatusCode(), $body)) {
             $message = $body['result']['message'] ?? 'تراکنش تایید نشد';
+
+            if ($this->isSilent($response->getStatusCode(), $body)) {
+                throw $this->unclear(InvalidPaymentException::class, $message, $response->getStatusCode());
+            }
+
             throw $this->failure(
                 InvalidPaymentException::class,
                 $message,
@@ -494,7 +499,7 @@ class Digipay extends Driver implements Settleable, Refundable
 
         $body = json_decode($response->getBody()->getContents(), true);
 
-        if ($response->getStatusCode() !== 200 || ($body['result']['status'] ?? 0) != 0) {
+        if (!$this->isSuccessful($response->getStatusCode(), $body)) {
             $message = $body['result']['message'] ?? 'خطا در هنگام درخواست برای دریافت تنظیمات مرجوعی رخ داده است.';
             throw new InvalidRefundException($message, $response->getStatusCode());
         }
@@ -534,8 +539,13 @@ class Digipay extends Driver implements Settleable, Refundable
 
         $body = json_decode($response->getBody()->getContents(), true);
 
-        if ($response->getStatusCode() !== 200 || ($body['result']['status'] ?? 0) != 0) {
+        if (!$this->isSuccessful($response->getStatusCode(), $body)) {
             $message = $body['result']['message'] ?? $failureMessage;
+
+            if ($this->isSilent($response->getStatusCode(), $body)) {
+                throw $this->unclear($exception, $message, $response->getStatusCode());
+            }
+
             throw $this->failure(
                 $exception,
                 $message,
@@ -547,6 +557,24 @@ class Digipay extends Driver implements Settleable, Refundable
         }
 
         return is_array($body) ? $body : [];
+    }
+
+    /**
+     * Whether the gateway answered with its result of a success. An answer without a result is none.
+     */
+    private function isSuccessful(int $httpStatus, mixed $body): bool
+    {
+        $result = $this->resultOf($body);
+
+        return $httpStatus === 200 && is_numeric($result) && (int) $result === 0;
+    }
+
+    /**
+     * Whether an answer that looks like a success does not tell the result, so nobody knows it.
+     */
+    private function isSilent(int $httpStatus, mixed $body): bool
+    {
+        return $httpStatus === 200 && $this->resultOf($body) === null;
     }
 
     /**

@@ -106,6 +106,30 @@ class DigipayServicesTest extends ServiceTestCase
         $this->assertSame(422, $exception->getCode());
     }
 
+    #[DataProvider('silentAnswers')]
+    public function testAnAnswerWithoutAResultIsNoSuccess(array $answer): void
+    {
+        foreach (['verify', 'settle', 'refund'] as $step) {
+            $payment = $this->payment(array_fill(0, 3, $this->answer($answer)))->detail([
+                'type' => 5,
+                'invoiceNumber' => '5',
+                'deliveryDate' => '2026-12-26',
+                'products' => ['A product'],
+                'purchaseProviderId' => 'order-1',
+            ])->referenceId('track-1');
+
+            $this->assertFails(self::UNCLEAR, static fn () => $payment->{$step}());
+        }
+    }
+
+    public static function silentAnswers(): array
+    {
+        return [
+            'only the payment' => [['trackingCode' => 'tracking-1']],
+            'a result that is no number' => [['result' => ['status' => null], 'trackingCode' => 'tracking-1']],
+        ];
+    }
+
     public static function verificationResults(): array
     {
         return [
