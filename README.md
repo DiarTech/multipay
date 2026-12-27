@@ -647,6 +647,8 @@ details a feature needs on the receipt: store them with the order, and give them
   the payment of another order, and the gateways tell no amount that could be compared.
 - **parspal**: a payment above the amount of the invoice counts as paid, as in the original. `acceptHigherAmount` off
   refuses it.
+- **atipay**: the answer of the gateway does not name the order, so refuse a `referenceNumber` that another order of yours
+  has already.
 - **parspal** and **digify**: the gateway verifies what the browser of the payer brings. Refuse a reference id that
   another order of yours has already, and give `verify()` of digify the transaction id of the purchase. Digify does not
   document the amount it answers with, so compare the details of its receipt with your order.
@@ -707,7 +709,8 @@ The features are made so that you can switch to another driver later without rew
 - Store the driver, the transaction id and the reference id of every payment: the features of a later request need
   them, whichever driver it is.
 - Decide on `Inquiry::getStatus()` and the `PaymentStatus` cases, not on the details: the details are different for
-  every gateway. For your logs, `getGatewayCode()` of an exception tells the code of the gateway as it came.
+  every gateway. For your logs, `getGatewayCode()` of an exception tells the code of the gateway as it came,
+  or null when the driver has none.
 - Give amounts in the currency of the invoice, as everywhere in the package: the drivers convert them for their
   gateway.
 - Catch `PurchaseFailedException` around the purchase, and `InvalidPaymentException` around the verification and the
