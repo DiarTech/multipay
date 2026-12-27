@@ -65,6 +65,7 @@ class PaypingServicesTest extends ServiceTestCase
         return [
             'only a message' => [['message' => 'x'], self::UNCLEAR],
             'only an amount' => [['amount' => 1000], self::UNCLEAR],
+            'only the id of the browser' => [['paymentRefId' => 111, 'amount' => 1000], self::UNCLEAR],
             'the code of something else' => [['code' => 200, 'message' => 'x'], self::UNCLEAR],
             'another reference id' => [['paymentRefId' => 112, 'code' => 'code-1', 'amount' => 1000], self::PLAIN],
             'another code' => [['paymentRefId' => 111, 'code' => 'code-2', 'amount' => 1000], self::PLAIN],
@@ -124,13 +125,41 @@ class PaypingServicesTest extends ServiceTestCase
     {
         $paid = ['Amount' => 1000, 'PaymentRefId' => 111, 'Code' => 'code-1'];
 
-        foreach ([[[], null], [$paid, 10000], [['PaymentRefId' => 112] + $paid, null]] as [$message, $amount]) {
+        $answers = [
+            [[], null],
+            [$paid, 10000],
+            [['PaymentRefId' => 112] + $paid, null],
+            [['Amount' => null] + $paid, null],
+        ];
+
+        foreach ($answers as [$message, $amount]) {
             $payment = $this->paid(['metaData' => ['code' => 110, 'message' => $message]], 409);
             $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
 
             $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
             $this->assertSame(110, $exception->getGatewayCode());
             $this->assertSame($amount, $exception->getReceipt()?->getFacts()->amount);
+        }
+    }
+
+    public function testAPaymentOfAnotherAmountStaysOneWhenItIsVerifiedAgain(): void
+    {
+        $paid = ['Amount' => 5, 'PaymentRefId' => 111, 'Code' => 'code-1'];
+        $payment = $this->paid(['metaData' => ['code' => 110, 'message' => $paid]], 409);
+
+        $this->assertInstanceOf(
+            AmountMismatchException::class,
+            $this->assertFails(self::PLAIN, static fn () => $payment->verify())
+        );
+    }
+
+    public function testARequestToAskAgainIsUnclearWithAnyCode(): void
+    {
+        foreach ([202, 502] as $status) {
+            $payment = $this->paid(self::error(999), $status);
+            $exception = $this->assertFails(self::UNCLEAR, static fn () => $payment->reverse());
+
+            $this->assertSame(999, $exception->getCode());
         }
     }
 

@@ -8,6 +8,7 @@ use Shetabit\Multipay\Abstracts\Driver;
 use Shetabit\Multipay\Constants\PaymentStatus;
 use Shetabit\Multipay\Contracts\Inquirable;
 use Shetabit\Multipay\Contracts\Reversible;
+use Shetabit\Multipay\Exceptions\AmountMismatchException;
 use Shetabit\Multipay\Exceptions\InvalidPaymentException;
 use Shetabit\Multipay\Exceptions\InvalidRefundException;
 use Shetabit\Multipay\Exceptions\PreviouslyVerifiedException;
@@ -276,7 +277,10 @@ class Payping extends Driver implements Inquirable, Reversible
     }
 
     /**
-     * The exception for a payment that was verified before, with its receipt when the answer names the payment.
+     * The exception for a payment that was verified before, with its receipt when the answer names the payment and
+     * tells its amount.
+     *
+     * @throws AmountMismatchException when the payment is of another amount than the invoice
      */
     private function verifiedPreviously(
         int $code,
@@ -299,7 +303,15 @@ class Payping extends Driver implements Inquirable, Reversible
             return $exception;
         }
 
-        return $exception->withReceipt($this->receiptOf($payment, $refId));
+        $receipt = $this->receiptOf($payment, $refId);
+
+        if ($receipt->getFacts()->amount === null) {
+            return $exception;
+        }
+
+        $this->requireInvoiceAmount($receipt);
+
+        return $exception->withReceipt($receipt);
     }
 
     /**
@@ -419,7 +431,6 @@ class Payping extends Driver implements Inquirable, Reversible
         string $exception,
         string $message
     ) : void {
-        $isNamed = false;
         // an answer without it is none of the gateway, whose errors have a code of their own
         $hasRefId = $this->isId($this->extractResponseValue($body, 'paymentRefId'));
 
@@ -435,11 +446,10 @@ class Payping extends Driver implements Inquirable, Reversible
                     ? new $exception('پاسخ درگاه درباره‌ی این پرداخت نیست.')
                     : $this->unclear($exception, $message);
             }
-
-            $isNamed = true;
         }
 
-        if (!$isNamed) {
+        // the reference id came with the browser of the payer: only the code is the one of the purchase
+        if (!$this->isId($this->extractResponseValue($body, 'code'))) {
             throw $this->unclear($exception, $message);
         }
     }
@@ -460,8 +470,8 @@ class Payping extends Driver implements Inquirable, Reversible
         $message = $this->errorMessage($body, $statusCode);
 
         // 202 and 502 ask to send the request again
-        if ($code === null && in_array($statusCode, [202, 502], true)) {
-            return $this->unclear($exception, $message, $statusCode);
+        if (in_array($statusCode, [202, 502], true) && !in_array($code, $refusals, true)) {
+            return $this->unclear($exception, $message, $code ?? $statusCode)->withGatewayCode($code);
         }
 
         return $this->failure(
