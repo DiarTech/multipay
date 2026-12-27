@@ -59,8 +59,8 @@ class Parsian extends Driver
             $this->invoice->transactionId($result->Token);
         } else {
             // an error has happened
-            $statusCode = $result->Status;
-            $errorMessage = $this->translateStatus($statusCode, $result->Message);
+            $statusCode = $result->Status ?? null;
+            $errorMessage = $this->translateStatus($statusCode, $result->Message ?? '');
             throw new PurchaseFailedException($errorMessage, (int)$statusCode);
         }
 
@@ -114,12 +114,12 @@ class Parsian extends Driver
         $hasWrongStatus = (!isset($result->Status) || $result->Status != 0);
         $hasWrongRRN = (!isset($result->RRN) || $result->RRN <= 0);
         if ($hasWrongStatus || $hasWrongRRN) {
-            $statusCode = $result->Status;
-            $errorMessage = $this->translateStatus($statusCode, $result->Message);
+            $statusCode = $result->Status ?? null;
+            $errorMessage = $this->translateStatus($statusCode, $result->Message ?? '');
             throw new InvalidPaymentException($errorMessage, (int)$statusCode);
         }
 
-        return $this->createReceipt($result->RRN);
+        return $this->createReceipt($result->RRN)->detail('token', $result->Token ?? $token);
     }
 
     /**

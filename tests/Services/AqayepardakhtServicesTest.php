@@ -29,7 +29,8 @@ class AqayepardakhtServicesTest extends ServiceTestCase
     {
         $facts = $this->payment($this->answer(['status' => 'success', 'code' => '1']))->verify()->getFacts();
 
-        $this->assertSame(10000, $facts->amount);
+        // the gateway does not tell it
+        $this->assertNull($facts->amount);
         $this->assertSame('333', $facts->referenceNumber);
         $this->assertSame('603799******1234', $facts->cardNumber);
         $this->assertTrue($facts->cardFromCallback);

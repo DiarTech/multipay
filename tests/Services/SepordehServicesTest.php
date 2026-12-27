@@ -70,4 +70,16 @@ class SepordehServicesTest extends ServiceTestCase
             'no answer' => [new ConnectException('Timed out', new HttpRequest('POST', '/')), self::UNCLEAR],
         ];
     }
+
+    public function testOnlyTheNamesOfTheFieldsAreMadeLowerCase(): void
+    {
+        $payment = $this->payment(['Status' => 200, 'Information' => ['Invoice_Id' => 'AbC-1']]);
+
+        $kept = null;
+        $payment->purchase(null, static function (object $driver, mixed $transactionId) use (&$kept): void {
+            $kept = $transactionId;
+        });
+
+        $this->assertSame('AbC-1', $kept);
+    }
 }

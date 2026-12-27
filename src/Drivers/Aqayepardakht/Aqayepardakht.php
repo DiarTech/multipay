@@ -100,8 +100,8 @@ class Aqayepardakht extends Driver
     /**
      * Verify payment
      *
-     * The gateway compares the amount itself. Its answer tells nothing about the payment: the tracking number and the
-     * card of the receipt came with the browser of the payer.
+     * The gateway compares the amount itself. Its answer tells nothing about the payment, so the amount is no fact of
+     * the receipt, and its tracking number and card came with the browser of the payer.
      *
      * @throws \Shetabit\Multipay\Exceptions\InvalidPaymentException
      */
@@ -120,10 +120,9 @@ class Aqayepardakht extends Driver
             $this->notVerified('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
         }
 
-        $amount = $this->convertAmountToToman($this->invoice->getAmount());
         $data = [
             'pin' => $this->pin(),
-            'amount' => $amount,
+            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
             'transid' => $transid
         ];
         $responseBody = $this->send(self::VERIFICATION_URL, $data, InvalidPaymentException::class);
@@ -140,8 +139,6 @@ class Aqayepardakht extends Driver
         }
 
         $receipt = $this->createReceipt($tracking_number)->withFacts(PaymentFacts::read(
-            // the gateway counts in toman
-            amount: $amount * 10,
             referenceNumber: $tracking_number,
             cardNumber: $this->getRequest()->post('cardnumber'),
             cardFromCallback: true,

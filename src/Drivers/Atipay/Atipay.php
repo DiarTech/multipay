@@ -157,6 +157,8 @@ class Atipay extends Driver
             $receipt = $this->createReceipt($referenceNumber)
                 ->detail([
                     'referenceNo' => $referenceNumber,
+                    // the callback was about this order; the answer of the gateway names none
+                    'reservationNumber' => $reservationNumber,
                     'rrn' => $rrn,
                     'pan' => $pan,
                 ])

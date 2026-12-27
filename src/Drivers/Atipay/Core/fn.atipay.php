@@ -17,12 +17,12 @@ function fn_atipay_get_token($params, callable|null $post = null): array
     if ($r) {
         if (isset($r['status']) && !empty($r['status'])) {
             $status = $r['status'];
-            if ($status == 1) {
+            if ($status == 1 && !empty($r['token'])) {
                 $return['success']=1;
                 $return['token']=$r['token'];
             } else {
                 $return['success']=0;
-                $return['errorMessage']=$r['errorDescription'];
+                $return['errorMessage']=$r['errorDescription'] ?? 'خطا در دریافت توکن پرداخت';
             }
         } else {
             $return['success']=0;

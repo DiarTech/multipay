@@ -200,7 +200,7 @@ class Sepordeh extends Driver implements Inquirable
     }
 
     /**
-     * Send the given fields to the gateway, and retrieve the ones of its answer, in lower case.
+     * Send the given fields to the gateway, and retrieve the ones of its answer, with their names in lower case.
      *
      * @param class-string<PurchaseFailedException|InvalidPaymentException> $exception thrown without an answer
      *
@@ -209,9 +209,22 @@ class Sepordeh extends Driver implements Inquirable
     private function send(string $path, array $data, string $exception): array
     {
         $response = $this->ask('POST', $this->buildUrl($path), ['form_params' => $data], $exception);
-        $body = json_decode(mb_strtolower((string) $response->getBody()), true);
+        $body = json_decode((string) $response->getBody(), true);
 
-        return is_array($body) ? $body : [];
+        return is_array($body) ? $this->withLowerNames($body) : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $fields
+     *
+     * @return array<array-key, mixed>
+     */
+    private function withLowerNames(array $fields): array
+    {
+        return array_map(
+            fn (mixed $value): mixed => is_array($value) ? $this->withLowerNames($value) : $value,
+            array_change_key_case($fields)
+        );
     }
 
     /**

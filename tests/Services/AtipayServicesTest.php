@@ -32,6 +32,7 @@ class AtipayServicesTest extends ServiceTestCase
         $receipt = $this->payment(['amount' => 10000])->verify();
 
         $this->assertSame('reference-1', $receipt->getReferenceId());
+        $this->assertSame('order-1', $receipt->getDetail('reservationNumber'));
         $this->assertSame(10000, $receipt->getFacts()->amount);
         $this->assertSame('333', $receipt->getFacts()->referenceNumber);
         $this->assertTrue($receipt->getFacts()->cardFromCallback);
@@ -74,5 +75,20 @@ class AtipayServicesTest extends ServiceTestCase
             'nothing' => [new Response(200), self::UNCLEAR],
             'no answer' => [new ConnectException('Timed out', new HttpRequest('POST', '/')), self::UNCLEAR],
         ];
+    }
+
+    public function testAPurchaseWithoutATokenFails(): void
+    {
+        foreach ([['status' => 1], ['status' => 2]] as $answer) {
+            $payment = $this->payment($answer);
+
+            set_error_handler(static fn (int $level, string $message) => throw new \ErrorException($message));
+
+            try {
+                $this->assertFails(self::PLAIN, static fn () => $payment->purchase());
+            } finally {
+                restore_error_handler();
+            }
+        }
     }
 }
