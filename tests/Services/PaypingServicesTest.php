@@ -153,6 +153,20 @@ class PaypingServicesTest extends ServiceTestCase
         );
     }
 
+    public function testAPartOfATomanIsRoundedUpOnBothSides(): void
+    {
+        $payment = $this->paid(['paymentRefId' => 111, 'code' => 'code-1', 'amount' => 101])->amount(100.5);
+
+        $this->assertSame(1010, $payment->verify()->getFacts()->amount);
+        $this->assertSame(101, $this->sentJson()['amount']);
+
+        $paid = ['Amount' => 101, 'PaymentRefId' => 111, 'Code' => 'code-1'];
+        $payment = $this->paid(['metaData' => ['code' => 110, 'message' => $paid]], 409)->amount(100.5);
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+    }
+
     public function testARequestToAskAgainIsUnclearWithAnyCode(): void
     {
         foreach ([202, 502] as $status) {

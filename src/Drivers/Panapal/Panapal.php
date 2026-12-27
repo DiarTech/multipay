@@ -101,7 +101,7 @@ class Panapal extends Driver
             $desc = $details['description'];
         }
 
-        $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
+        $amount = $this->convertAmountToWholeTomans($this->invoice->getAmount());
 
         $uuid = str_replace('-', '', $this->invoice->getUuid());
         $hash = unpack('J', hash('sha256', $uuid, true))[1];
@@ -179,7 +179,7 @@ class Panapal extends Driver
             throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
         }
 
-        $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
+        $amount = $this->convertAmountToWholeTomans($this->invoice->getAmount());
 
         //start verfication
         $data = [

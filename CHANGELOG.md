@@ -39,7 +39,7 @@ list says otherwise. [docs/gateways.md](docs/gateways.md) tells which document o
 - **Payping:** `verify()` and `reverse()` took any answer with the status of a success. Now the answer has to name the
   payment, and `verify()` needs its amount and compares it.
 - **Nextpay:** `verify()` compares the amount and the order number of the answer, and an answer without them is unclear.
-  An amount in rials that is no whole toman is rounded up: the gateway takes whole ones.
+- **Nextpay and Payping:** an amount that is no whole toman is rounded up: the gateways take whole ones.
 - **Vandar and Asanpardakht:** a verification whose answer does not tell the amount is unclear.
 - **Toman and Asanpardakht:** an operation is done only when the answer has no body, as their documents tell, or for
   Toman when it is the deal itself in its new state. The default address of Toman is still the one of an older version, whose document is

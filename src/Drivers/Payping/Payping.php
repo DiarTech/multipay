@@ -129,7 +129,7 @@ class Payping extends Driver implements Inquirable, Reversible
         $description = $this->extractDetails('description');
 
         $data = [
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'amount' => $this->convertAmountToWholeTomans($this->invoice->getAmount()),
             'returnUrl' => $this->settings->callbackUrl,
             'payerIdentity' => $mobile ?: $email,
             'payerName' => $name,
@@ -210,7 +210,7 @@ class Payping extends Driver implements Inquirable, Reversible
         $data = [
             'paymentRefId' => $refId,
             'paymentCode' => $paymentCode,
-            'amount' => $this->convertAmountToToman($this->invoice->getAmount()),
+            'amount' => $this->convertAmountToWholeTomans($this->invoice->getAmount()),
         ];
 
         $response = $this->send('POST', self::VERIFICATION_URL, InvalidPaymentException::class, $data);
@@ -252,7 +252,10 @@ class Payping extends Driver implements Inquirable, Reversible
             throw $this->unclear(InvalidPaymentException::class, 'درگاه مبلغ تراکنش را اعلام نکرد.');
         }
 
-        $this->requireInvoiceAmount($receipt);
+        $this->requireInvoiceAmount(
+            $receipt,
+            sent: $this->convertAmountToWholeTomans($this->invoice->getAmount()) * 10
+        );
 
         return $receipt;
     }
@@ -309,7 +312,10 @@ class Payping extends Driver implements Inquirable, Reversible
             return $exception;
         }
 
-        $this->requireInvoiceAmount($receipt);
+        $this->requireInvoiceAmount(
+            $receipt,
+            sent: $this->convertAmountToWholeTomans($this->invoice->getAmount()) * 10
+        );
 
         return $exception->withReceipt($receipt);
     }

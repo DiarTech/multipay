@@ -138,6 +138,25 @@ class NextpayServicesTest extends ServiceTestCase
         }
     }
 
+    public function testANumberThatIsWholeButForItsNoiseIsNotRoundedUp(): void
+    {
+        $answer = ['code' => -1, 'trans_id' => 'trans-1', 'paymentCode' => 'code-1'];
+        $answer += ['Status' => 100, 'Authority' => 'authority-1'];
+
+        foreach (['nextpay', 'payping', 'gooyapay', 'panapal'] as $driver) {
+            foreach ([[700000 * 1.1, 77000], [700001 * 1.1, 77001]] as [$amount, $sent]) {
+                $payment = $this->paymentWith($driver, [$this->answer($answer)], ['currency' => IranCurrency::RIAL]);
+                $payment->purchase(new Invoice()->uuid('1234')->amount($amount));
+
+                parse_str((string) $this->sent[0]['request']->getBody(), $form);
+                $fields = array_change_key_case($driver === 'nextpay' ? $form : $this->sentJson());
+
+                $this->assertSame($sent, (int) $fields['amount'], $driver);
+                $this->assertStringNotContainsString('.', (string) $fields['amount'], $driver);
+            }
+        }
+    }
+
     #[DataProvider('answersToCompare')]
     public function testVerifyComparesTheAnswerWithTheOrder(array $answer, string $kind): void
     {

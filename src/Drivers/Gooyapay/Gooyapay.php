@@ -101,7 +101,7 @@ class Gooyapay extends Driver
             $desc = $details['description'];
         }
 
-        $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
+        $amount = $this->convertAmountToWholeTomans($this->invoice->getAmount());
 
         $orderId = $this->numericUuid();
         if (!empty($details['orderId'])) {
@@ -174,7 +174,7 @@ class Gooyapay extends Driver
             throw new InvalidPaymentException('اطلاعات تراکنش دریافتی با صورتحساب همخوانی ندارد');
         }
 
-        $amount = intval(ceil($this->convertAmountToToman($this->invoice->getAmount())));
+        $amount = $this->convertAmountToWholeTomans($this->invoice->getAmount());
 
         //start verfication
         $data = [

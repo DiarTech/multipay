@@ -78,4 +78,13 @@ trait HasIranCurrency
     {
         return $this->convertAmountToRial($price) / 10;
     }
+
+    /**
+     * Convert the given amount to whole tomans, for the gateways that take no part of one: a part is rounded up.
+     */
+    protected function convertAmountToWholeTomans(int|float $price): int
+    {
+        // a price like 700000 * 1.1 is a hair above its whole number, which is no part of a toman
+        return (int) ceil(round($this->convertAmountToToman($price), 4));
+    }
 }

@@ -91,7 +91,7 @@ class Nextpay extends Driver implements Reversible
         $data = [
             'api_key' => $this->settings->merchantId,
             'order_id' => $orderId,
-            'amount' => $this->wholeTomans(),
+            'amount' => $this->convertAmountToWholeTomans($this->invoice->getAmount()),
             'callback_uri' => $this->settings->callbackUrl,
         ];
 
@@ -166,7 +166,7 @@ class Nextpay extends Driver implements Reversible
         $data = [
             'api_key' => $this->settings->merchantId,
             'order_id' => $this->invoice->getDetail('purchaseOrderId') ?? $this->getRequest()->input('order_id'),
-            'amount' => $this->wholeTomans(),
+            'amount' => $this->convertAmountToWholeTomans($this->invoice->getAmount()),
             'trans_id' => $transactionId,
         ];
 
@@ -226,7 +226,7 @@ class Nextpay extends Driver implements Reversible
         $body = $this->fields($this->ask('POST', $this->buildUrl(self::VERIFICATION_URL), ['form_params' => [
             'api_key' => $this->settings->merchantId,
             'trans_id' => $transactionId,
-            'amount' => $this->wholeTomans(),
+            'amount' => $this->convertAmountToWholeTomans($this->invoice->getAmount()),
             'refund_request' => 'yes_money_back',
         ]], InvalidRefundException::class));
         $code = $body['code'] ?? '';
@@ -273,14 +273,6 @@ class Nextpay extends Driver implements Reversible
     private function isCode(mixed $code, int $expected): bool
     {
         return !is_bool($code) && is_scalar($code) && (string) $code === (string) $expected;
-    }
-
-    /**
-     * The amount of the invoice in tomans, of which the gateway takes whole ones.
-     */
-    private function wholeTomans(): int
-    {
-        return (int) ceil($this->convertAmountToToman($this->invoice->getAmount()));
     }
 
     /**
