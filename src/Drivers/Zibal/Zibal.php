@@ -192,7 +192,8 @@ class Zibal extends Driver implements Inquirable, Refundable
             $status = $this->getRequest()->input('status');
 
             // the payer brings the callback, so its refusal is not the word of the gateway
-            throw new InvalidPaymentException($this->translateStatus($status), (int) $status);
+            throw new InvalidPaymentException($this->translateStatus($status), (int) $status)
+                ->withGatewayCode(is_numeric($status) ? (int) $status : null);
         }
 
         $trackId = (int) ($this->invoice->getTransactionId() ?? $this->getRequest()->input('trackId'));

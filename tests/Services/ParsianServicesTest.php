@@ -43,7 +43,10 @@ class ParsianServicesTest extends ServiceTestCase
             set_error_handler(static fn (int $level, string $message) => throw new \ErrorException($message));
 
             try {
-                $this->assertFails(self::PLAIN, static fn () => $payment->{$step}());
+                $exception = $this->assertFails(self::PLAIN, static fn () => $payment->{$step}());
+                $code = $exception->getGatewayCode();
+
+                $this->assertSame($result['Status'] ?? null, $code === null ? null : (string) $code);
             } finally {
                 restore_error_handler();
             }

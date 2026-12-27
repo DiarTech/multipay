@@ -219,7 +219,7 @@ abstract class Driver implements DriverInterface
         int $code,
         ReceiptInterface|null $receipt = null
     ) : PreviouslyVerifiedException {
-        $exception = new PreviouslyVerifiedException($message, $code);
+        $exception = new PreviouslyVerifiedException($message, $code)->withGatewayCode($code ?: null);
 
         return $receipt === null || (string) $this->invoice->getTransactionId() === ''
             ? $exception

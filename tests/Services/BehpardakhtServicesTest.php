@@ -161,6 +161,7 @@ class BehpardakhtServicesTest extends ServiceTestCase
         } catch (PreviouslyVerifiedException|SettlementFailedException $exception) {
             $this->assertInstanceOf($class, $exception);
             $this->assertSame('5142510', $exception->getReceipt()?->getReferenceId());
+            $this->assertSame($exception->getCode(), (int) $exception->getGatewayCode());
         }
 
         $this->assertSame($calls, $this->calls());

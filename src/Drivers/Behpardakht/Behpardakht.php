@@ -178,7 +178,8 @@ class Behpardakht extends Driver implements Inquirable, Settleable, Reversible, 
 
         // the payer brings the callback, so its refusal is not the word of the gateway
         if ($resCode != '0') {
-            throw new InvalidPaymentException($this->translateStatus($resCode), (int) $resCode);
+            throw new InvalidPaymentException($this->translateStatus($resCode), (int) $resCode)
+                ->withGatewayCode(is_scalar($resCode) ? (string) $resCode : null);
         }
 
         $isOrderChecked = $this->requireOwnCallback();

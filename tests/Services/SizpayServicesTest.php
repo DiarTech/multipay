@@ -98,10 +98,10 @@ class SizpayServicesTest extends ServiceTestCase
     {
         $payment = $this->payment(['ResCod' => '1024', 'Message' => 'confirmed before']);
 
-        $this->assertInstanceOf(
-            PreviouslyVerifiedException::class,
-            $this->assertFails(self::PLAIN, static fn () => $payment->verify())
-        );
+        $exception = $this->assertFails(self::PLAIN, static fn () => $payment->verify());
+
+        $this->assertInstanceOf(PreviouslyVerifiedException::class, $exception);
+        $this->assertSame('1024', $exception->getGatewayCode());
     }
 
     public function testEveryPurchaseHasAnOrderIdOfItsOwn(): void

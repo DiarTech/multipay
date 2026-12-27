@@ -40,6 +40,14 @@ class VandarServicesTest extends ServiceTestCase
         $this->assertSame(155058785697, $receipt->getDetail('transId'));
     }
 
+    public function testVerifyNeedsTheAmountOfThePayment(): void
+    {
+        $payment = $this->paymentWith('vandar', [$this->answer(['status' => 1])], [], self::CALLBACK)
+            ->amount(1000)->transactionId('purchase-1');
+
+        $this->assertFails(self::UNCLEAR, static fn () => $payment->verify());
+    }
+
     public function testVerifyRefusesTheTokenOfAnotherPurchase(): void
     {
         $payment = $this->paymentWith('vandar', [], [], ['token' => 'purchase-2'] + self::CALLBACK);
